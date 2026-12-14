@@ -1,0 +1,820 @@
+Visual Saliency Transformer
+
+                                                Nian Liu1 *     Ni Zhang2 *         Kaiyuan Wan2        Ling Shao1      Junwei Han2†
+                                                 1
+                                                   Inception Institute of Artificial Intelligence 2 Northwestern Polytechnical University
+                                          {liunian228, nnizhang.1995, kaiyuan.wan0106, junweihan2010}@gmail.com, ling.shao@ieee.org
+arXiv:2104.12099v2 [cs.CV] 23 Aug 2021
+
+                                                                     Abstract                           most efforts have been made to build a powerful decoder
+                                                                                                        for predicting better saliency results. To this end, they in-
+                                            Existing state-of-the-art saliency detection methods        troduced various attention models [37, 80, 7], multi-scale
+                                         heavily rely on CNN-based architectures. Alternatively,        feature integration methods [24, 49, 16, 43], and multi-task
+                                         we rethink this task from a convolution-free sequence-to-      learning frameworks [67, 77, 82, 69, 25]. An additional de-
+                                         sequence perspective and predict saliency by modeling          mand for RGB-D SOD is to effectively fuse cross-modal
+                                         long-range dependencies, which can not be achieved by          information, i.e., the appearance information and the depth
+                                         convolution. Specifically, we develop a novel unified model    cues. Existing works propose various modality fusion meth-
+                                         based on a pure transformer, namely, Visual Saliency Trans-    ods, such as feature fusion [22, 4, 16, 18, 89], knowledge
+                                         former (VST), for both RGB and RGB-D salient object de-        distillation [53], dynamic convolution [48], attention mod-
+                                         tection (SOD). It takes image patches as inputs and lever-     els [31, 78], and graph neural networks [43]. Hence, CNN-
+                                         ages the transformer to propagate global contexts among        based methods have achieved impressive results [66, 88].
+                                         image patches. Unlike conventional architectures used in          However, all previous methods are limited in learning
+                                         Vision Transformer (ViT), we leverage multi-level token fu-    global long-range dependencies. Global contexts [21, 83,
+                                         sion and propose a new token upsampling method under           56, 44, 37] and global contrast [75, 2, 8] have been proved
+                                         the transformer framework to get high-resolution detec-        crucial for saliency detection for a long time. Nevertheless,
+                                         tion results. We also develop a token-based multi-task de-     due to the intrinsic limitation of CNNs that they extract fea-
+                                         coder to simultaneously perform saliency and boundary          tures in local sliding windows, previous methods can hardly
+                                         detection by introducing task-related tokens and a novel       exploit the crucial global cues. Although some methods uti-
+                                         patch-task-attention mechanism. Experimental results show      lized fully connected layers [36, 22], global pooling layers
+                                         that our model outperforms existing methods on both RGB        [44, 37, 65], and non-local modules [38, 7] to incorporate
+                                         and RGB-D SOD benchmark datasets. Most importantly,            the global context, they only did such in certain layers and
+                                         our whole framework not only provides a new perspec-           the standard CNN-based architecture remains unchanged.
+                                         tive for the SOD field but also shows a new paradigm for
+                                                                                                           Recently, Transformer [61] was proposed to model
+                                         transformer-based dense prediction models. Code is avail-
+                                                                                                        global long-range dependencies among word sequences for
+                                         able at https://github.com/nnizhang/VST.
+                                                                                                        machine translation. The core idea is the self-attention
+                                                                                                        mechanism, which leverages the query-key correlation to
+                                                                                                        relate different positions in a sequence. Transformer stacks
+                                         1. Introduction
+                                                                                                        the self-attention layers multiple times in both encoder and
+                                            SOD aims to detect objects that attract peoples’ eyes and   decoder, thus can model long-range dependencies in every
+                                         can help many vision tasks, e.g., [58, 19]. Recently, RGB-D    layer. Hence, it is natural to introduce the Transformer to
+                                         SOD has also gained growing interest with the extra spatial    SOD, leveraging the global cues in the model all the way.
+                                         structure information from the depth data. Current state-         In this paper, for the first time, we rethink SOD from a
+                                         of-the-art SOD methods are dominated by convolutional ar-      new sequence-to-sequence perspective and develop a novel
+                                         chitectures [28], on both RGB and RGB-D data. They often       unified model for both RGB and RGB-D SOD based on a
+                                         adopt an encoder-decoder CNN architecture [47, 57], where      pure transformer, which is named Visual Saliency Trans-
+                                         the encoder encodes the input image to multi-level features    former. We follow the recently proposed ViT models
+                                         and the decoder integrates the extracted features to predict   [12, 74] to divide each image into patches and adopt the
+                                         the final saliency map. Based on this simple architecture,     Transformer model on the patch sequence. Then, the Trans-
+                                           * Equal contribution.                                        former propagates long-range dependencies between image
+                                           † Corresponding author.                                      patches, without any need of using convolution. However,
+it is not straightforward to apply ViT for SOD. On the one      [57] or HED-style [71] network structures. Some works
+hand, how to perform dense prediction tasks based on pure       introduced the attention mechanism to learn more discrim-
+transformer still remains an open question. On the other        inative features, including spatial and channel attention
+hand, ViT usually tokenizes the image to a very coarse          [52, 80, 16, 7] or pixel-wise contextual attention [37]. Other
+scale. How to adapt ViT to the high-resolution prediction       works [36, 64, 11, 42, 6] tried to design recurrent net-
+demand of SOD is also unclear.                                  works to refine the saliency map step-by-step. In addi-
+    To solve the first problem, we design a token-based         tion, some works introduced multi-task learning, e.g., fixa-
+transformer decoder by introducing task-related tokens          tion prediction [67], image caption [77], and edge detection
+to learn decision embeddings. Then, we propose a                [54, 82, 69, 79, 25] to boost the SOD performance.
+novel patch-task-attention mechanism to generate dense-             As for RGB-D SOD, many methods have designed var-
+prediction results, which provides a new paradigm for using     ious models to fuse RGB and depth features and obtained
+transformer in dense prediction tasks. Motivated by pre-        significant results. Some models [4, 5, 18] adopted sim-
+vious SOD models [82, 87, 79, 25] that leveraged bound-         ple feature fusion methods, i.e., concatenation, summation,
+ary detection to boost the SOD performance, we build a          or multiplication. Some others [81, 30, 52, 31] leveraged
+multi-task decoder to simultaneously conduct saliency and       the depth cues to generate spatial or channel attention to
+boundary detection by introducing a saliency token and a        enhance the RGB features. Besides, dynamic convolution
+boundary token. This strategy simplifies the multitask pre-     [48], graph neural networks [43], and knowledge distillation
+diction workflow by simply learning task-related tokens,        [53] were also adopted to implement multi-modal feature
+thus largely reduces the computational costs while obtain-      fusion. In addition, [38, 39, 7] adopted the cross-attention
+ing better results. To solve the second problem, inspired by    mechanism to propagate long-range cross-modal interac-
+the Tokens-to-Token (T2T) transformation [74], which re-        tions between RGB and depth cues.
+duces the length of tokens, we propose a new reverse T2T            Different from previous CNN-based methods, we are the
+transformation to upsample tokens by expanding each token       first to rethink SOD from a sequence-to-sequence perspec-
+into multiple sub-tokens. Then, we upsample patch tokens        tive and propose a unified model based on pure transformer
+progressively and fuse them with low-level tokens to obtain     for both RGB and RGB-D SOD. In our model, we follow
+the final full-resolution saliency map. In addition, we also    [54, 82, 69, 79, 25] to leverage boundary detection to boost
+use a cross modality transformer to deeply explore the inter-   the SOD performance. However, different from these CNN-
+action between multi-modal information for RGB-D SOD.           based models, we design a novel token-based multitask de-
+Finally, our VST outperforms existing state-of-the-art SOD      coder to achieve this goal under the transformer framework.
+methods with a comparable number of parameters and com-
+putational costs, on both RGB and RGB-D data.                   2.2. Transformers in Computer Vision
+    Our main contributions can be summarized as follows:
+                                                                    Vaswani et al. [61] first proposed a transformer encoder-
+    • For the first time, we design a novel unified model       decoder architecture for machine translation, where multi-
+      based on the pure transformer architecture for both       head self-attention and point-wise feed-forward layers are
+      RGB and RGB-D SOD, from a new perspective of              stacked multiple times. Recently, more and more works
+      sequence-to-sequence modeling.                            have introduced the Transformer model to various computer
+    • We design a multi-task transformer decoder to jointly     vision tasks and achieved excellent results. Some works
+      conduct saliency and boundary detection by introduc-      combined CNNs and transformers into hybrid architectures
+      ing task-related tokens and patch-task-attention.         for object detection [3, 91], panoptic segmentation [62],
+    • We propose a new token upsampling method for              lane shape prediction [40], and so on. Typically, they first
+      transformer-based framework.                              use CNNs to extract image features and then leverage the
+    • Our proposed VST model achieves state-of-the-art          Transformer to incorporate long-range dependencies.
+      results on both RGB and RGB-D SOD benchmark                   Other works design pure transformer models to process
+      datasets, which demonstrates its effectiveness and the    images from the sequence-to-sequence perspective. ViT
+      potential of transformer-based models for SOD.            [12] divided each image into a sequence of flattened 2D
+                                                                patches and then adopted the Transformer for image clas-
+2. Related Work                                                 sification. Touvron et al. [60] introduced a teacher-student
+                                                                strategy to improve the data-efficiency of ViT and Wang et
+2.1. Deep Learning Based SOD
+                                                                al. [68] proposed a pyramid architecture to adapt ViT for
+   CNN-based approaches have become a mainstream trend          dense prediction tasks. T2T-ViT [74] adopted the T2T mod-
+in both RGB and RGB-D SOD and achieved promising                ule to model local structures, thus generating multiscale to-
+performance. Most methods [24, 65, 49, 84, 16] lever-           ken features. In this work, we adopt T2T-ViT as the back-
+aged a multi-level feature fusion strategy by using UNet        bone and propose a novel multitask decoder and a reverse
+                                        Transformer Layer × 𝐿ℰ
+
+                                                                                                                                                                                                                                                   Patch-task Attention
+                                                                                                     Transformer Layer
+                 T2T        T2T
+                                                                                                                          Saliency Token
+                                                                                                                                                                                                                                                                          RT2T
+
+                                                                       Cross Modality Transformer
+
+                                                                                                                                                                                                                         Transformer Layer × 𝐿𝒟1
+                                                                                                                                                                               Transformer Layer × 𝐿𝒟2
+                                  𝑇3
+
+                                                                                                                                   Transformer Layer × 𝐿𝒟
+                                                                 𝑇𝑟𝜀                                                       𝑡𝑠
+                       𝑇2
+            𝑇1
+                                                                                                                                                                  RT2T                                      RT2T
+
+                                                                                                                                                                                                                                                   Patch-task Attention
+                                                                                                                               𝐶                            𝑇3𝒟
+
+                                                                                                      Transformer Layer
+                                                                                                                           𝑇
+                                        Transformer Layer × 𝐿ℰ                                                                                                           𝑇2𝒟                                                                                              RT2T
+                                                                                                                           𝑡𝑏                                                                                      𝑇1𝒟
+
+                                                                                                                                                        3
+                                                                                                                          Boundary Token
+
+                                                                 𝑇𝑑𝜀
+
+                              Encoder                                                               Convertor                                                                                            Decoder
+
+Figure 1. Overall architecture of our proposed VST model for both RGB and RGB-D SOD. It first uses an encoder to generate multi-
+level tokens from the input image patch sequence. Then, a convertor is adopted to convert the patch tokens to the decoder space, and
+also performs cross-modal information fusion for RGB-D data. Finally, a decoder simultaneously predicts the saliency map and the
+boundary map via the proposed task-related tokens and the patch-task-attention mechanism. An RT2T transformation is also proposed to
+progressively upsample patch tokens. The dotted line represents exclusive components for RGB-D SOD.
+
+T2T token upsampling method. It is noteworthy that our                                                                             3.1.1                      Tokens to Token
+usage of task-related tokens is different from previous mod-
+                                                                                                                                   Given a sequence of patch tokens T 0 with length l from the
+els. In [12, 60], the class token is directly used for image
+                                                                                                                                   previous layer, T2T-ViT iteratively applies the T2T module,
+classification via adopting a multilayer perceptron on the
+                                                                                                                                   which is composed of a re-structurization step and a soft
+token embedding. However, we can not obtain dense pre-
+                                                                                                                                   split step, to model the local structure information in T 0 and
+diction results directly from a single task token. Thus, we
+                                                                                                                                   obtain a new sequence of tokens.
+propose to perform patch-task-attention between patch to-
+kens and the task tokens to predict saliency and boundary                                                                          Re-structurization. As shown in Figure 2(a), the tokens
+maps. We believe our strategy will also inspire future trans-                                                                      T 0 is first transformed using a transformer layer to obtain
+former models for other dense prediction tasks.                                                                                    new tokens T ∈ Rl×c :
+    Another related work to ours is [86], which introduces
+transformer into the semantic segmentation task. The au-                                                                                                                                          T = MLP(MSA(T 0 )),                                                            (1)
+thors adopted a vision transformer as a backbone and then
+                                                                                                                                   where MSA and MLP denote the multi-head self-attention
+reshaped the token sequences to 2D image features. Then,
+                                                                                                                                   and multilayer perceptron in the original Transformer [61],
+they predicted full-resolution segmentation maps using con-
+                                                                                                                                   respectively. Note that layer normalization [1] is applied
+volution and bilinear upsampling. Their model still falls
+                                                                                                                                   before each block. Then, T is reshaped to a 2D image I ∈
+into the hybrid architecture category. In contrast, our model
+                                                                                                                                   Rh×w×c , where l = h × w, to recover spatial structures, as
+is a pure transformer architecture and does not rely on any
+                                                                                                                                   shown in Figure 2(a).
+convolution operation and bilinear upsampling.
+                                                                                                                                   Soft split. After the re-structurization step, I is first split
+3. Visual Saliency Transformer                                                                                                     into k×k patches with s overlapping. p zero-padding is also
+                                                                                                                                   utilized to pad image boundaries. Then, the image patches
+   Figure 1 shows the overall architecture of our proposed                                                                                                                              2
+                                                                                                                                   are unfolded to a sequence of tokens To ∈ Rlo ×ck , where
+VST model. The main components include a transformer                                                                               the sequence length lo is computed as:
+encoder based on T2T-ViT, a transformer convertor to con-
+vert patch tokens from the encoder space to the decoder                                                                                               h + 2p − k             w + 2p − k
+                                                                                                                                      lo = ho × wo = b             + 1c × b                + 1c.
+space, and a multi-task transformer decoder.                                                                                                             k−s                    k−s
+                                                                                                                                                                                              (2)
+3.1. Transformer Encoder                                                                                                           Different from ViT [12], the overlapped patch splitting
+                                                                                                                                   adopted in T2T-ViT introduces local correspondence within
+   Similar to other CNN-based SOD methods, which of-
+                                                                                                                                   neighbouring patches, thus bringing spatial priors.
+ten utilize pretrained image classification models such as
+                                                                                                                                      The T2T transformation can be conducted iteratively
+VGG [59] and ResNet [23] as the backbone of their en-
+                                                                                                                                   multiple times. In each time, the re-structurization step first
+coders to extract image features, we adopt the pretrained
+                                                                                                                                   transforms previous token embeddings to new embeddings
+T2T-ViT [74] model as our backbone, as detailed below.
+                            1                                                                                                                                 1
+                                                                      5                                                           5
+                            2                                     4                                                                                           2
+                                                                                                                              4
+
+                                                                          Transformer layer
+        Transformer layer
+
+                            3                                 2       9                                                                                       3
+                                                                                                                          2       9 Fold
+                                Reshape 1 2 3    Unfold                                                     Project                         1 2 3   Reshape
+                            4                             1       8                                                   1       8                               4
+                                       4 5 6                                                                                                4 5 6
+                            5          7 8 9                  6                                                           6                 7 8 9             5
+                            6                             5                                                           5                                       6
+                            7                                                                                                                                 7
+                            8                                                                                                                                 8
+                            9              (a)                                                                                        (b)                     9
+
+Figure 2. (a) T2T module merges neighbouring tokens into a new token, thus reducing the length of tokens. (b) Our proposed reverse T2T
+module upsamples tokens by expanding each token into multiple sub-tokens.
+
+and also integrates long-range dependencies within all to-                                    (CMT), which consists of LC alternating cross-modality-
+kens. Then, the soft split operation aggregates the tokens in                                 attention layers and self-attention layers.
+each k × k neighbour into a new token, which is ready to
+                                                                                              Cross-modality-attention. Under the pure transformer
+use for the next layer. Furthermore, when setting s < k − 1,
+                                                                                              architecture, we modify the standard self-attention layer
+the length of tokens can be reduced progressively.
+                                                                                              to propagate long-range cross-modal dependencies be-
+   We follow [74] to first soft split the input image into                                    tween the image and depth data, thus obtaining the cross-
+patches and then adopt the T2T module twice. Among the                                        modality-attention, which is detailed as follows.
+three soft split steps, the patch sizes are set to k = [7, 3, 3],                                 First, similar with the self-attention in [61], TrE is em-
+the overlappings are set to s = [3, 1, 1], and the padding                                    bedded to queries Qr ∈ Rl3 ×d , keys Kr ∈ Rl3 ×d , and
+sizes are set to p = [2, 1, 1]. As such, we can obtain multi-                                 values Vr ∈ Rl3 ×d through three linear projections. Sim-
+level tokens T1 ∈ Rl1 ×c , T2 ∈ Rl2 ×c , and T3 ∈ Rl3 ×c .                                    ilarly, we can obtain the depth queries Qd , keys Kd , and
+Given the width and height of the input image as H and                                        values Vd from TdE .
+W , respectively, then l1 = H         W           H    W
+                                4 × 4 , l2 = 8 × 8 , and                                          Next, we compute the “Scaled Dot-Product Attention”
+      H
+l3 = 16  ×W 16 . We follow [74] to set c = 64 and use a linear                                [61] between the queries from one modality with the keys
+projection layer on T3 to transform its embedding dimen-                                      from the other modality. Then, the output is computed as a
+sion from c to d = 384.                                                                       weighted sum of the values, formulated as:
+                                                                                                                                               √
+3.1.2             Encoder with T2T-ViT Backbone                                                  Attention(Qr , Kd , Vd ) = softmax(Qr Kd> / d)Vd ,
+                                                                                                                                               √          (3)
+The final token sequence T3 is added with the sinusoidal                                         Attention(Qd , Kr , Vr ) = softmax(Qd Kr> / d)Vr .
+position embedding [61] to encode 2D position informa-
+                                                                                                 We follow the standard Transformer architecture in [61]
+tion. Then, LE transformer layers are used to model long-
+                                                                                              and adopt the multi-head attention mechanism in the cross-
+range dependencies among T3 to extract powerful patch to-
+                                                                                              modality-attention. The same positionwise feed-forward
+ken embeddings T E ∈ Rl3 ×d .
+                                                                                              network, residual connections, and layer normalization [1]
+   For RGB SOD, we adopt a single transformer encoder to
+                                                                                              are also used, forming our CMT layer.
+obtain RGB encoder patch tokens TrE ∈ Rl3 ×d from each
+                                                                                                 After each adoption of the proposed CMT layer, we use
+input RGB image. For RGB-D SOD, we follow two-stream
+                                                                                              one standard transformer layer on each RGB and depth
+architectures to further use another transformer encoder to
+                                                                                              patch token sequence, further enhancing their token embed-
+extract the depth encoder patch tokens TdE from the input
+                                                                                              dings. After alternately using CMT and transformer for LC
+depth map in a similar way, as shown in Figure 1.
+                                                                                              times, we fuse the obtained RGB tokens and depth tokens
+3.2. Transformer Convertor                                                                    by concatenation and then project them to the final con-
+                                                                                              verted tokens T C , as shown in Figure 1.
+   We insert a convertor module between the transformer
+encoder and decoder to convert the encoder patch tokens T∗E                                   3.2.2   RGB Convertor
+from the encoder space to the decoder space, thus obtaining                                   To align with our RGB-D SOD model, for RGB SOD, we
+the converted patch tokens T C ∈ Rl3 ×d .                                                     simply use LC standard transformer layers on TrE to obtain
+3.2.1             RGB-D Convertor                                                             the converted patch token sequence T C .
+                                                                                              3.3. Multi-task Transformer Decoder
+We fuse TrE and TdE in the RGB-D converter to integrate the
+complementary information between the RGB and depth                                              Our decoder aims to decode the patch tokens T C to
+data. To this end, we design a Cross Modality Transformer                                     saliency maps. Hence, we propose a novel token upsam-
+pling method with multi-level token fusion and a token-             3.3.2   Token Based Multi-task Prediction
+based multi-task decoder.
+                                                                    Inspired by existing pure transformer methods [74, 12],
+                                                                    which add a class token on the patch token sequence for
+3.3.1    Token Upsampling and Multi-level Token Fusion              image classification, we also leverage task-related tokens to
+We argue that directly predicting saliency maps from T C            predict results. However, we can not obtain dense predic-
+can not obtain high-quality results since the length of T C         tion results by directly using MLP on the task token embed-
+                                 H
+is relatively small, i.e., l3 = 16  ×W                              ding, as done in [74, 12]. Hence, we propose to perform
+                                        16 , which is limited for
+dense prediction. Thus, we propose to upsample patch to-            patch-task-attention between the patch tokens and the task-
+kens first and then conduct dense prediction. Most CNN-             related token to perform SOD.
+based methods [84, 82, 38, 18] adopt bilinear upsampling               In addition, motivated by the widely used boundary de-
+to recover large scale feature maps. Alternatively, we pro-         tection in SOD models [82, 69, 79, 25], we also adopt the
+pose a new token upsampling method under the transformer            multi-task learning strategy to jointly perform saliency and
+framework. Inspired by the T2T module [74] that aggre-              boundary detection, thus using the latter to help boost the
+gates neighbour tokens to reduce the length of tokens pro-          performance of the former.
+gressively, we propose a reverse T2T (RT2T) transforma-                To this end, we design two task-related tokens, i.e., a
+tion to upsample tokens by expanding each token into mul-           saliency token ts ∈ R1×d and a boundary token tb ∈ R1×d .
+tiple sub-tokens, as shown in Figure 2(b).                          At each decoder level i, we add the saliency and boundary
+    Specifically, we first project the input patch tokens to re-    tokens ts and tb on the patch token sequence TiD , and then
+duce their embedding dimension from d = 384 to c = 64.              process them using LD  i transformer layers. As such, the two
+Then, we use another linear projection to expand the em-            task tokens can learn image-dependent task-related embed-
+bedding dimension from c to ck 2 . Next, similar to the soft        dings from the interaction with the patch tokens. After this,
+split step in T2T, each token is seen as a k × k image patch        we take the updated patch tokens as input and perform the
+and neighbouring patches have s overlapping. Then, we               token upsampling and multi-level fusion process in (4) to
+                                                                                                         D
+can fold the tokens as an image using p zero-padding. The           obtain upsampled patch tokens Ti−1      . Next, we reuse the
+output image size can be computed using (2) reversely, i.e.,        updated ts and tb in the next level i − 1 to further update
+                                                                                  D
+given the length of the input patch tokens as ho × wo , the         them and Ti−1    . We repeat this process until we reach the
+spatial size of the out image is h × w. Finally, we reshape         last decoder level with the 41 scale.
+the image back to the upsampled tokens with size lo × c,               For saliency and boundary prediction, we perform patch-
+where lo = h × w. By setting s < k − 1, the RT2T trans-             task-attention between the final decoder patch tokens T1D
+formation can increase the length of the tokens. Motivated          and the saliency and boundary tokens ts and tb . For
+by T2T-ViT, we use RT2T three times and set k = [3, 3, 7],          saliency prediction, we first embed T1D to queries QD    s ∈
+s = [1, 1, 3], and p = [1, 1, 3]. Thus, the length of the patch     Rl1 ×d and embed ts to a key Ks ∈ R1×d and a value
+tokens can be gradually upsampled to H × W , equaling to            Vs ∈ R1×d . Similarly, for boundary prediction, we embed
+the original size of the input image.                               T1D to QD b and embed tb to Kb and Vb . Then, we adopt the
+    Furthermore, motivated by the widely proved successes           patch-task-attention to obtain the task-related patch tokens:
+of multi-level feature fusion in existing SOD methods                                                     √
+                                                                               TsD = sigmoid(QD       >
+                                                                                                  s Ks / d)Vs + T1 ,
+                                                                                                                     D
+[24, 49, 84, 16, 43], we leverage low-level tokens with                                                   √                    (5)
+larger lengths from the T2T-ViT encoder, i.e., T1 and T2 ,                     TbD = sigmoid(QD       >
+                                                                                                  b Kb / d)Vb + T1 .
+                                                                                                                     D
+
+to provide accurate local structural information. For both
+RGB and RGB-D SOD, we only use the low-level tokens                 Here we use the sigmoid activation for the attention compu-
+from the RGB transformer encoder. Concretely, we pro-               tation since in each equation we only have one key.
+gressively fuse T2 and T1 with the upsampled patch tokens               Since TsD and TbD are at the 41 scale, we adopt the third
+via concatenation and linear projection. Then, we adopt one         RT2T transformation to upsample them to the full resolu-
+transformer layer to obtain the decoder tokens TiD at each          tion. Finally, we apply two linear transformations with the
+level i, where i = 2, 1. The whole process is formulated as:        sigmoid activation to project them to scalars in [0, 1], and
+                                                                    then reshape them to a 2D saliency map and a 2D boundary
+        TiD = MLP(MSA(Linear([RT2T(Ti+1
+                                     D
+                                        ), Ti ])),           (4)    map, respectively. The whole process is given in Figure 1.
+
+where [, ] means concatenation along the token embedding            4. Experiments
+dimension. “Linear” means linear projection to reduce the
+                                                                    4.1. Datasets and Evaluation Metrics
+embedding dimension after the concatenation to c. Finally,
+we use another linear projection to recover the embedding             For RGB SOD, we evaluate our VST model on six
+dimension of TiD back to d.                                         widely used benchmark datasets, including ECSSD [72]
+Table 1. Ablation studies of our proposed model. “Bili” denotes bilinear upsampling. “F” means multi-level token fusion. “TMD”
+denotes our proposed token-based multi-task decoder, while “C2D” means using conventional two-stream decoder to perform saliency and
+boundary detection without using task-related tokens. The best results are labeled in blue.
+                         NJUD [26]                    DUTLF-Depth [52]                 STERE [46]                   LFSD [33]
+Settings
+                Sm ↑ maxF ↑ Eξmax ↑ MAE ↓       Sm ↑ maxF ↑ Eξmax ↑ MAE ↓      Sm ↑ maxF ↑ Eξmax ↑ MAE ↓   Sm ↑ maxF ↑ Eξmax ↑ MAE ↓
+Baseline        0.869 0.862   0.931 0.073       0.889 0.887   0.942    0.062   0.868 0.853  0.927  0.075   0.842 0.845   0.893 0.103
++CMT            0.873 0.867   0.934 0.072       0.889 0.890   0.942    0.063   0.869 0.854  0.928  0.075   0.849 0.855   0.900 0.100
++CMT+Bili       0.906 0.902   0.944 0.045       0.926 0.930   0.961    0.032   0.889 0.877  0.939  0.051   0.856 0.858   0.895 0.081
++CMT+RT2T       0.915 0.915   0.951 0.039       0.934 0.940   0.964    0.028   0.896 0.889  0.943  0.046   0.867 0.873   0.903 0.073
++CMT+RT2T+F     0.923 0.923   0.954 0.035       0.936 0.943   0.963    0.028   0.910 0.903  0.947  0.040   0.876 0.880   0.909 0.067
++CMT+RT2T+F+TMD 0.922 0.920   0.951 0.035       0.943 0.948   0.969    0.024   0.913 0.907  0.951  0.038   0.882 0.889   0.921 0.061
++CMT+RT2T+F+C2D 0.922 0.921   0.954 0.036       0.941 0.947   0.968    0.026   0.911 0.906  0.949  0.040   0.874 0.878   0.909 0.069
+
+(1,000 images), HKU-IS [32] (4,447 images), PASCAL-                   timizer and the binary cross entropy loss is used for both
+S [34] (850 images), DUT-O [73] (5,168 images), SOD                   saliency and boundary prediction. The initial learning rate
+[45] (300 images), and DUTS [63] (10,553 training im-                 is set to 0.0001 and reduced by a factor of 10 at half and
+ages and 5,019 testing images). For RGB-D SOD, we use                 three-quarters of the total step, respectively. Deep supervi-
+nine widely used benchmark datasets: STERE [46] (1,000                sion is also used to facilitate the model training, where we
+image pairs), LFSD [33] (100 image pairs), RGBD135                    use the patch-task attention to predict saliency and bound-
+[9] (135 image pairs), SSD [90] (80 image pairs), NJUD                ary at each decoder level. We implemented our model using
+[26] (1,985 image pairs), NLPR [51] (1,000 image pairs),              Pytorch [50] and trained it on a GTX 1080 Ti GPU.
+DUTLF-Depth [52] (1,200 image pairs), SIP [15] (929 im-
+age pairs), and ReDWeb-S [39] (3,179 image pairs).                    4.3. Ablation Study
+   We adopt four widely used evaluation metrics to evalu-                Since our RGB-D VST is built by adding one more trans-
+ate our model performance comprehensively. Specifically,              former encoder and additional CMT based on our RGB
+Structure-measure Sm [13] evaluates region-aware and                  VST, while the other parts of the two models are the same,
+object-aware structural similarity. Maximum F-measure                 we conduct ablation studies based on our RGB-D VST to
+(maxF) jointly considers precision and recall under the op-           verify all of our proposed model components. The exper-
+timal threshold. Maximum enhanced-alignment measure                   imental results on four RGB-D SOD datasets, i.e., NJUD,
+Eξmax [14] simultaneously considers pixel-level errors and            DUTLF-Depth, STERE, and LFSD, are given in Table 1.
+image-level errors. Mean Absolute Error (MAE) computes                We remove the transformer convertor and the decoder from
+pixel-wise average absolute error. To evaluate the model              our RGB-D VST as the baseline model. Specifically, it uses
+complexity, we also report the multiply accumulate opera-             the two-stream transformer encoder to extract RGB encoder
+tions (MACs) and the number of parameters (Params).                   patch tokens TrE and the depth encoder patch tokens TdE ,
+                                                                      and then directly concatenate them and predict the saliency
+4.2. Implementation Details                                           map with 1/16 scale by using MLP on each patch token.
+    For fair comparisons, we follow most previous methods             Effectiveness of CMT. For cross-modal information fu-
+to use the training set of DUTS to train our VST for RGB              sion, we deploy our proposed CMT right after the trans-
+SOD and use 1,485 images from NJUD, 700 images from                   former encoder to substitute the concatenation fusion
+NLPR, and 800 images from DUTLF-Depth to train our                    method in the baseline model, shown as “+CMT” in Table 1.
+VST for RGB-D SOD. We follow [82] to use a sober opera-               Compared to the baseline, CMT brings performance gain
+tor to generate the boundary ground truth from GT saliency            especially on the NJUD and LFSD datasets, hence demon-
+maps. For depth data preprocessing, we normalize the depth            strating its effectiveness.
+maps to [0,1] and duplicate them to three channels. Finally,
+                                                                      Effectiveness of RT2T. Based on “+CMT” model, we
+we resize each image or depth map to 256 × 256 pixels and
+                                                                      further simply use bilinear upsampling (“+CMT+Bili”) to
+then randomly crop 224 × 224 image regions as the model
+                                                                      progressively upsample tokens to the full resolution and
+input and use random flipping as data augmentation.
+                                                                      then predict the saliency map. The results show using bi-
+    We use the pre-trained T2T-ViTt -14 [74] model as our
+                                                                      linear upsampling to increase the resolution of the saliency
+backbone since it has similar computational complexity as
+                                                                      map can largely improve the model performance. Then, we
+ResNet50 [23] does. This model uses the efficient Per-
+                                                                      replace bilinear upsampling with our proposed RT2T token
+former [10] and c = 64 in T2T modules, and sets LE = 14.
+                                                                      upsampling method (“+CMT+RT2T”). We find that RT2T
+In our convertor and decoder, we set LC = LD     3 = 4 and            leads to obvious performance improvement compared with
+LD2   =  L D
+           1   =  2 according to experimental   results. We
+                                                                      using bilinear upsampling, which verifies its effectiveness.
+set the batchsizes as 11 and 8, and the total training steps
+as 40,000 and 60,000, for RGB and RGB-D SOD, respec-                  Effectiveness of multi-level token fusion. We progres-
+tively. For both of them, Adam [27] is adopted as the op-             sively fuse T1 and T2 in our decoder (“+CMT+RT2T+F”) to
+Table 2. Quantitative comparison of our proposed VST with other 14 SOTA RGB-D SOD methods on 9 benchmark datasets. Red and blue
+denote the best and the second-best results, respectively. ‘-’ indicates the code or result is not available.
+Dataset    Metric A2dele JL-DCF SSF-RGBD UC-Net S 2 MA PGAR DANet cmMS ATST CMW Cas-Gnn HDFNet CoNet BBS-Net VST
+                    [53]   [18]    [79]    [76]  [38]   [6]   [85]   [29] [78] [31]    [43]  [48]  [25]  [16]
+        MACs (G) 41.86 211.06     46.56   16.16 141.19 44.65 66.25 134.77 42.17 208.03   -  91.77 20.89  31.2 30.99
+       Params (M) 30.34 143.52    32.93   31.26 86.65 16.2 26.68 92.02 32.17 85.65       -  44.15 43.66 49.77 83.83
+            Sm ↑ 0.871 0.902      0.899   0.897 0.894 0.909 0.899 0.900 0.885 0.870 0.911   0.908 0.896 0.921 0.922
+           maxF↑ 0.874 0.904      0.896   0.895 0.889 0.907 0.898 0.897 0.893 0.871 0.916   0.911 0.893 0.919 0.920
+NJUD
+           Eξmax ↑ 0.916 0.944    0.935   0.936 0.930 0.940 0.935 0.936 0.930 0.927 0.948   0.944 0.937 0.949 0.951
+[26]       MAE↓ 0.051 0.041       0.043   0.043 0.054 0.042 0.046 0.044 0.047 0.061 0.036   0.039 0.046 0.035 0.035
+            Sm ↑ 0.899 0.925      0.915   0.920 0.916 0.917 0.920 0.919 0.909 0.917 0.919   0.923 0.912 0.931 0.932
+           maxF↑ 0.882 0.918      0.896   0.903 0.902 0.897 0.909 0.904 0.898 0.903 0.906   0.917 0.893 0.918 0.920
+NLPR
+           Eξmax ↑ 0.944 0.963    0.953   0.956 0.953 0.950 0.955 0.955 0.951 0.951 0.955   0.963 0.948 0.961 0.962
+[51]       MAE↓ 0.029 0.022       0.027   0.025 0.030 0.027 0.027 0.028 0.027 0.029 0.025   0.023 0.027 0.023 0.024
+            Sm ↑ 0.885 0.906      0.915   0.871 0.904 0.899 0.899 0.912 0.916 0.797 0.920   0.908 0.923 0.882 0.943
+DUTLF      maxF↑ 0.891 0.910      0.923   0.864 0.899 0.898 0.904 0.913 0.928 0.779 0.926   0.915 0.932 0.870 0.948
+-Depth     Eξmax ↑ 0.928 0.941    0.950   0.908 0.935 0.933 0.939 0.940 0.953 0.864 0.953   0.945 0.959 0.912 0.969
+[52]       MAE↓ 0.043 0.042       0.033   0.059 0.043 0.041 0.042 0.036 0.033 0.098 0.030   0.041 0.029 0.058 0.024
+            Sm ↑ 0.641 0.734      0.595   0.713 0.711 0.656     -   0.699 0.679 0.634    -  0.728 0.696 0.693 0.759
+           maxF↑ 0.603 0.727      0.558   0.710 0.696 0.632     -   0.677 0.673 0.607    -  0.717 0.693 0.680 0.763
+ReDWeb-S max
+           Eξ ↑ 0.674 0.805       0.710   0.794 0.781 0.749     -   0.767 0.758 0.714    -  0.804 0.782 0.763 0.826
+[39]       MAE↓ 0.160 0.128       0.189   0.130 0.139 0.161     -   0.143 0.155 0.195    -  0.129 0.147 0.150 0.113
+            Sm ↑ 0.879 0.903      0.837   0.903 0.890 0.894 0.901 0.894 0.896 0.852 0.899   0.900 0.905 0.908 0.913
+           maxF↑ 0.880 0.904      0.840   0.899 0.882 0.880 0.892 0.887 0.901 0.837 0.901   0.900 0.901 0.903 0.907
+STERE
+           Eξmax ↑ 0.928 0.947    0.912   0.944 0.932 0.929 0.937 0.935 0.942 0.907 0.944   0.943 0.947 0.942 0.951
+[46]       MAE↓ 0.045 0.040       0.065   0.039 0.051 0.045 0.044 0.045 0.038 0.067 0.039   0.042 0.037 0.041 0.038
+            Sm ↑ 0.803 0.860      0.790   0.865 0.868 0.832 0.864 0.857 0.850 0.798 0.872   0.879 0.851 0.863 0.889
+           maxF↑ 0.777 0.833      0.762   0.855 0.848 0.798 0.843 0.839 0.853 0.771 0.863   0.870 0.837 0.843 0.876
+SSD
+           Eξmax ↑ 0.862 0.902    0.867   0.907 0.909 0.872 0.914 0.900 0.920 0.871 0.923   0.925 0.917 0.914 0.935
+[90]       MAE↓ 0.070 0.053       0.084   0.049 0.053 0.068 0.050 0.053 0.052 0.085 0.047   0.046 0.056 0.052 0.045
+            Sm ↑ 0.886 0.931      0.904   0.934 0.941 0.886 0.924 0.934 0.917 0.934 0.894   0.926 0.914 0.934 0.943
+           maxF↑ 0.872 0.923      0.885   0.930 0.935 0.864 0.914 0.928 0.916 0.931 0.894   0.921 0.902 0.928 0.940
+RGBD135
+           Eξmax ↑ 0.921 0.968    0.940   0.976 0.973 0.924 0.966 0.969 0.961 0.969 0.937   0.970 0.948 0.966 0.978
+[9]        MAE↓ 0.029 0.021       0.026   0.019 0.021 0.032 0.023 0.018 0.022 0.022 0.028   0.022 0.024 0.021 0.017
+            Sm ↑ 0.825 0.853      0.851   0.856 0.829 0.808 0.841 0.845 0.845 0.776 0.838   0.846 0.848 0.835 0.882
+           maxF↑ 0.828 0.863      0.863   0.860 0.831 0.794 0.840 0.858 0.859 0.779 0.843   0.858 0.852 0.828 0.889
+LFSD
+           Eξmax ↑ 0.866 0.894    0.892   0.898 0.865 0.853 0.874 0.886 0.893 0.834 0.880   0.889 0.895 0.870 0.921
+[33]       MAE↓ 0.084 0.077       0.074   0.074 0.102 0.099 0.087 0.082 0.078 0.130 0.081   0.085 0.076 0.092 0.061
+            Sm ↑ 0.829 0.880      0.799   0.875 0.872 0.838 0.875 0.872 0.849 0.705      -  0.886 0.860 0.879 0.904
+           maxF↑ 0.834 0.889      0.786   0.879 0.877 0.827 0.876 0.876 0.861 0.677      -  0.894 0.873 0.884 0.915
+SIP
+           Eξmax ↑ 0.890 0.925    0.870   0.919 0.919 0.886 0.918 0.911 0.901 0.804      -  0.930 0.917 0.922 0.944
+[15]       MAE↓ 0.070 0.049       0.091   0.051 0.058 0.073 0.055 0.058 0.063 0.141      -  0.048 0.058 0.055 0.040
+
+supply low-level fine-grained information. We find that this      17.70 G vs. 28.27 G, respectively. The results show that
+strategy further improves the model performance. Hence,           using our TMD can achieve better results than using C2D
+leveraging low-level tokens in transformer is as important        on three out of four datasets, and also with much less com-
+as fusing low-level features in CNN-based models.                 putational costs. This clearly demonstrates the superiority
+                                                                  of our proposed token-based transformer decoder.
+Effectiveness of the multi-task transformer decoder.
+                                                                  4.4. Comparison with State-of-the-Art Methods
+Based on “+CMT+RT2T+F”, we further use our token-
+based multi-task decoder (TMD) to jointly perform saliency           For RGB-D SOD, we compare our VST with 14 state-
+and boundary detection (“+CMT+RT2T+F+TMD”). It                    of-the-art RGB-D SOD methods, i.e., A2dele [53], JL-DCF
+shows that using boundary detection can bring further per-        [18], SSF-RGBD [79], UC-Net [76], S 2 MA [38], PGAR
+formance gain for SOD on three out of four datasets.              [6], DANet [85], cmMS [29], ATSA [78], CMW [31], Cas-
+To very the effectiveness of our token-based prediction           Gnn [43], HDFNet [48], CoNet [25], and BBS-Net [16].
+scheme, we try to directly use a conventional two-stream          For RGB SOD, we compare our VST with 12 state-of-the-
+decoder (C2D) by using the “+RT2T+F” architecture twice           art RGB SOD models, including GateNet [84], CSF [20],
+to predict the saliency map and boundary map via MLP,             LDF [69], MINet [49], ITSD [87], EGNet [82], TSPOANet
+without using task-related tokens. This model is denoted          [41], AFNet [17], PoolNet [35], CPD [70], BASNet [55],
+as “+CMT+RT2T+F+C2D” in Table 1. The parameters and               and PiCANet [37]. Table 2 and Table 3 show the quantita-
+MACs of TMD vs. C2D are 17.22 M vs. 20.35 M and                   tive comparison results for RGB-D and RGB SOD, respec-
+Table 3. Quantitative comparison of our proposed VST with other 12 SOTA RGB SOD methods on 6 benchmark datasets. “-R” and “-R2”
+means the ResNet50 and Res2Net backbone, respectively.
+Dataset    Metric PiCANet BASNet CPD-R PoolNet AFNet TSPOANet EGNet-R ITSD-R MINet-R LDF-R CSF-R2 GateNet-R VST
+                    [37]    [55]   [70]  [35]   [17]    [41]     [82]   [87]    [49]   [69]  [20]    [84]
+        MACs (G) 54.05    127.36 17.77  88.89 21.66       -    157.21  15.96   87.11  15.51 18.96  162.13   23.16
+       Params (M) 47.22    87.06  47.85 68.26 35.95       -    111.64  26.47  162.38 25.15  36.53  128.63   44.48
+            Sm ↑ 0.863     0.866  0.869 0.879 0.867    0.860    0.887  0.885   0.884  0.892 0.890   0.891   0.896
+           maxF↑ 0.840     0.838  0.840 0.853 0.838    0.828    0.866  0.867   0.864  0.877 0.869   0.874   0.877
+DUTS
+           Eξmax ↑ 0.915   0.902  0.913 0.917 0.910    0.907    0.926  0.929   0.926  0.930 0.929   0.932   0.939
+[63]       MAE↓ 0.040      0.047  0.043 0.041 0.045    0.049    0.039  0.041  0.037   0.034 0.037   0.038   0.037
+            Sm ↑ 0.916     0.916  0.918 0.917 0.914    0.907    0.925  0.925   0.925  0.925 0.931   0.924   0.932
+           maxF↑ 0.929     0.931  0.926 0.929 0.924    0.919    0.936  0.939   0.938  0.938 0.942   0.935   0.944
+ECSSD
+           Eξmax ↑ 0.953   0.951  0.951 0.948 0.947    0.942    0.955  0.959   0.957  0.954 0.960   0.955   0.964
+[72]       MAE↓ 0.035      0.037  0.037 0.042 0.042    0.047    0.037  0.035  0.034   0.034 0.033   0.038   0.034
+            Sm ↑ 0.905     0.909  0.906 0.916 0.905    0.902    0.918  0.917   0.919  0.920    -    0.921   0.928
+           maxF↑ 0.913     0.919  0.911 0.920 0.910    0.909    0.923  0.926   0.926  0.929    -    0.926   0.937
+HKU-IS
+           Eξmax ↑ 0.951   0.952  0.950 0.955 0.949    0.950    0.956  0.960  0.960   0.958    -    0.959   0.968
+[32]       MAE↓ 0.031      0.032  0.034 0.032 0.036    0.039    0.031  0.031  0.029   0.028    -    0.031   0.030
+            Sm ↑ 0.846     0.837  0.847 0.852 0.849    0.841    0.852  0.861   0.856  0.861 0.863   0.863   0.873
+           maxF↑ 0.824     0.819  0.817 0.830 0.824    0.817    0.825  0.839  0.831   0.839 0.839   0.836   0.850
+PASCAL-S
+           Eξmax ↑ 0.882   0.868  0.872 0.880 0.877    0.871    0.874  0.889  0.883   0.888 0.885   0.886   0.900
+[34]       MAE↓ 0.072      0.083  0.077 0.076 0.076    0.082    0.080  0.071  0.071   0.067 0.073   0.071   0.067
+            Sm ↑ 0.826     0.836  0.825 0.832 0.826    0.818   0.841   0.840  0.833   0.839 0.838   0.840   0.850
+           maxF↑ 0.767     0.779  0.754 0.769 0.759    0.750    0.778  0.792  0.769   0.782 0.775   0.782   0.800
+DUT-O
+           Eξmax ↑ 0.865   0.872  0.868 0.869 0.861    0.858    0.878  0.880  0.869   0.870 0.869   0.878   0.888
+[73]       MAE↓ 0.054      0.057  0.056 0.056 0.057    0.062   0.053   0.061  0.056   0.052 0.055   0.055   0.058
+            Sm ↑ 0.813     0.799  0.797 0.823 0.811    0.802    0.824  0.835  0.830   0.831 0.826   0.827   0.854
+           maxF↑ 0.824     0.808  0.804 0.832 0.819    0.809    0.831  0.849  0.835   0.841 0.832   0.835   0.866
+SOD
+           Eξmax ↑ 0.871   0.846  0.860 0.873 0.867    0.852    0.875  0.889  0.878   0.878 0.883   0.877   0.902
+[45]       MAE↓ 0.073      0.091  0.089 0.085 0.085    0.094    0.080  0.075   0.074  0.071 0.079   0.079   0.065
+
+ Image     Depth   GT     VST   BBS-Net CoNet HDFNet JLDCF UC-Net     Image    GT    VST   GateNet   CSF    LDF    MINet   ITSD    EGNet
+                                 [16]    [25]  [48]   [18]  [76]                            [84]     [20]   [69]    [49]    [87]    [82]
+          Figure 3. Qualitative comparison against state-of-the-art RGB-D (left) and RGB (right) SOD methods. (GT: ground truth)
+
+tively. The results show that our VST outperforms all previ-            formers in dense prediction tasks, we propose a new to-
+ous state-of-the-art CNN-based SOD models on both RGB                   ken upsampling method under the transformer framework
+and RGB-D benchmark datasets, with comparable number                    and fuse multi-level patch tokens. We also design a multi-
+of parameters and relatively small MACs, hence demon-                   task decoder by introducing task-related tokens and a novel
+strating the great effectiveness of our VST. We also show               patch-task-attention mechanism to jointly perform saliency
+visual comparison results among best-performed models                   and boundary detection. Our VST model achieves state-of-
+in Figure 3. It shows our proposed VST can accurately                   the-art results for both RGB and RGB-D SOD without rely-
+detect salient objects in very challenging scenarios, e.g.,             ing on heavy computational costs, thus showing its great ef-
+big salient objects, cluttered backgrounds, foreground and              fectiveness. We also set a new paradigm for the open ques-
+background having similar appearances, etc.                             tion of how to use transformer in dense prediction tasks.
+
+5. Conclusion
+                                                                        Acknowledgments: This work was supported in part
+   In this paper, we are the first to rethink SOD from a                by the National Key R&D Program of China under
+sequence-to-sequence perspective and develop a novel uni-               Grant 2020AAA0105702, the National Science Foundation
+fied model based on a pure transformer, for both RGB and                of China under Grant 62027813, 62036005, U20B2065,
+RGB-D SOD. To handle the difficulty of applying trans-                  U20B2068.
+References                                                           [16] Deng-Ping Fan, Yingjie Zhai, Ali Borji, Jufeng Yang, and
+                                                                          Ling Shao. Bbs-net: Rgb-d salient object detection with a
+ [1] Jimmy Lei Ba, Jamie Ryan Kiros, and Geoffrey E Hin-                  bifurcated backbone strategy network. In ECCV, pages 275–
+     ton. Layer normalization. arXiv preprint arXiv:1607.06450,           292, 2020. 1, 2, 5, 7, 8, 14
+     2016. 3, 4                                                      [17] Mengyang Feng, Huchuan Lu, and Errui Ding. Attentive
+ [2] Ali Borji and Laurent Itti. Exploiting local and global patch        feedback network for boundary-aware salient object detec-
+     rarities for saliency detection. In CVPR, pages 478–485,             tion. In CVPR, pages 1623–1632, 2019. 7, 8, 13
+     2012. 1                                                         [18] Keren Fu, Deng-Ping Fan, Ge-Peng Ji, and Qijun Zhao. Jl-
+ [3] Nicolas Carion, Francisco Massa, Gabriel Synnaeve, Nicolas           dcf: Joint learning and densely-cooperative fusion frame-
+     Usunier, Alexander Kirillov, and Sergey Zagoruyko. End-              work for rgb-d salient object detection. In CVPR, pages
+     to-end object detection with transformers. In ECCV, pages            3052–3062, 2020. 1, 2, 5, 7, 8, 14
+     213–229, 2020. 2                                                [19] Chuang Gan, Naiyan Wang, Yi Yang, Dit-Yan Yeung, and
+ [4] Hao Chen and Youfu Li. Progressively complementarity-                Alex G Hauptmann. Devnet: A deep event network for mul-
+     aware fusion network for rgb-d salient object detection. In          timedia event detection and evidence recounting. In CVPR,
+     CVPR, pages 3051–3060, 2018. 1, 2                                    pages 2568–2577, 2015. 1
+ [5] Hao Chen and Youfu Li. Three-stream attention-aware net-        [20] Shang-Hua Gao, Yong-Qiang Tan, Ming-Ming Cheng,
+     work for rgb-d salient object detection. TIP, 28(6):2825–            Chengze Lu, Yunpeng Chen, and Shuicheng Yan. Highly
+     2835, 2019. 2                                                        efficient salient object detection with 100k parameters. In
+ [6] Shuhan Chen and Yun Fu. Progressively guided alternate               ECCV, pages 702–721, 2020. 7, 8, 13
+     refinement network for rgb-d salient object detection. In       [21] Stas Goferman, Lihi Zelnik-Manor, and Ayellet Tal.
+     ECCV, pages 520–538, 2020. 2, 7, 14                                  Context-aware saliency detection. TPAMI, 34(10):1915–
+ [7] Zuyao Chen, Runmin Cong, Qianqian Xu, and Qingming                   1926, 2011. 1
+     Huang. Dpanet: Depth potentiality-aware gated attention         [22] Junwei Han, Hao Chen, Nian Liu, Chenggang Yan, and Xue-
+     network for rgb-d salient object detection. TIP, 2020. 1,            long Li. Cnns-based rgb-d saliency detection via cross-view
+     2                                                                    transfer and multiview fusion. IEEE transactions on cyber-
+ [8] Ming-Ming Cheng, Niloy J Mitra, Xiaolei Huang, Philip HS             netics, 48(11):3171–3183, 2017. 1
+     Torr, and Shi-Min Hu. Global contrast based salient region      [23] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun.
+     detection. TPAMI, 37(3):569–582, 2014. 1                             Deep residual learning for image recognition. In CVPR,
+ [9] Yupeng Cheng, Huazhu Fu, Xingxing Wei, Jiangjian Xiao,               pages 770–778, 2016. 3, 6
+     and Xiaochun Cao. Depth enhanced saliency detection             [24] Q Hou, MM Cheng, X Hu, A Borji, Z Tu, and PHS Torr.
+     method. In Conference on Internet Multimedia Computing               Deeply supervised salient object detection with short con-
+     and Service, pages 23–27, 2014. 6, 7                                 nections. TPAMI, 41(4):815–828, 2018. 1, 2, 5
+[10] Krzysztof Choromanski, Valerii Likhosherstov, David Do-         [25] Wei Ji, Jingjing Li, Miao Zhang, Yongri Piao, and Huchuan
+     han, Xingyou Song, Andreea Gane, Tamas Sarlos, Peter                 Lu. Accurate rgb-d salient object detection via collaborative
+     Hawkins, Jared Davis, Afroz Mohiuddin, Lukasz Kaiser,                learning. In ECCV, pages 52–69, 2020. 1, 2, 5, 7, 8, 14
+     et al. Rethinking attention with performers. In ICLR, 2020.     [26] Ran Ju, Ling Ge, Wenjing Geng, Tongwei Ren, and Gang-
+     6                                                                    shan Wu. Depth saliency based on anisotropic center-
+[11] Zijun Deng, Xiaowei Hu, Lei Zhu, Xuemiao Xu, Jing Qin,               surround difference. In ICIP, pages 1115–1119, 2014. 6,
+     Guoqiang Han, and Pheng-Ann Heng. R3net: Recurrent                   7, 13
+     residual refinement network for saliency detection. In IJCAI,   [27] Diederik P. Kingma and Jimmy Ba. Adam: A method for
+     pages 684–690, 2018. 2                                               stochastic optimization. In ICLR, 2015. 6
+[12] Alexey Dosovitskiy, Lucas Beyer, Alexander Kolesnikov,          [28] Yann LeCun, Léon Bottou, Yoshua Bengio, and Patrick
+     Dirk Weissenborn, Xiaohua Zhai, Thomas Unterthiner,                  Haffner. Gradient-based learning applied to document recog-
+     Mostafa Dehghani, Matthias Minderer, Georg Heigold, Syl-             nition. Proceedings of the IEEE, 86(11):2278–2324, 1998.
+     vain Gelly, et al. An image is worth 16x16 words: Trans-             1
+     formers for image recognition at scale. In ICLR, 2020. 1, 2,    [29] Chongyi Li, Runmin Cong, Yongri Piao, Qianqian Xu, and
+     3, 5                                                                 Chen Change Loy. Rgb-d salient object detection with cross-
+[13] Deng-Ping Fan, Ming-Ming Cheng, Yun Liu, Tao Li, and Ali             modality modulation and selection. In ECCV, pages 225–
+     Borji. Structure-measure: A new way to evaluate foreground           241, 2020. 7, 14
+     maps. In ICCV, pages 4548–4557, 2017. 6                         [30] Gongyang Li, Zhi Liu, and Haibin Ling. Icnet: Information
+[14] Deng-Ping Fan, Cheng Gong, Yang Cao, Bo Ren, Ming-                   conversion network for rgb-d based salient object detection.
+     Ming Cheng, and Ali Borji. Enhanced-alignment Measure                TIP, 29:4873–4884, 2020. 2
+     for Binary Foreground Map Evaluation. In IJCAI, pages           [31] Gongyang Li, Zhi Liu, Linwei Ye, Yang Wang, and Haibin
+     698–704, 2018. 6                                                     Ling. Cross-modal weighting network for rgb-d salient ob-
+[15] Deng-Ping Fan, Zheng Lin, Zhao Zhang, Menglong Zhu, and              ject detection. In ECCV, pages 665–681, 2020. 1, 2, 7, 14
+     Ming-Ming Cheng. Rethinking rgb-d salient object detec-         [32] Guanbin Li and Yizhou Yu. Visual saliency based on multi-
+     tion: Models, data sets, and large-scale benchmarks. TNNLS,          scale deep features. In CVPR, pages 5455–5463, 2015. 6, 8,
+     32(5):2075–2089, 2020. 6, 7                                          13
+[33] Nianyi Li, Jinwei Ye, Yu Ji, Haibin Ling, and Jingyi Yu.         [50] Adam Paszke, Sam Gross, Francisco Massa, Adam Lerer,
+     Saliency detection on light field. In CVPR, pages 2806–2813,          James Bradbury, Gregory Chanan, Trevor Killeen, Zeming
+     2014. 6, 7, 13                                                        Lin, Natalia Gimelshein, Luca Antiga, et al. Pytorch: An im-
+[34] Yin Li, Xiaodi Hou, Christof Koch, James M Rehg, and                  perative style, high-performance deep learning library. NIPS,
+     Alan L Yuille. The secrets of salient object segmentation.            32:8026–8037, 2019. 6
+     In CVPR, pages 280–287, 2014. 6, 8, 13                           [51] Houwen Peng, Bing Li, Weihua Xiong, Weiming Hu, and
+[35] Jiang-Jiang Liu, Qibin Hou, Ming-Ming Cheng, Jiashi Feng,             Rongrong Ji. Rgbd salient object detection: A benchmark
+     and Jianmin Jiang. A simple pooling-based design for real-            and algorithms. In ECCV, pages 92–109, 2014. 6, 7
+     time salient object detection. In CVPR, pages 3917–3926,         [52] Yongri Piao, Wei Ji, Jingjing Li, Miao Zhang, and Huchuan
+     2019. 7, 8, 13                                                        Lu. Depth-induced multi-scale recurrent attention network
+[36] Nian Liu and Junwei Han. Dhsnet: Deep hierarchical                    for saliency detection. In ICCV, pages 7254–7263, 2019. 2,
+     saliency network for salient object detection. In CVPR, pages         6, 7, 13
+     678–686, 2016. 1, 2                                              [53] Yongri Piao, Zhengkun Rong, Miao Zhang, Weisong Ren,
+[37] Nian Liu, Junwei Han, and Ming-Hsuan Yang. Picanet:                   and Huchuan Lu. A2dele: Adaptive and attentive depth dis-
+     Learning pixel-wise contextual attention for saliency detec-          tiller for efficient rgb-d salient object detection. In CVPR,
+     tion. In CVPR, pages 3089–3098, 2018. 1, 2, 7, 8, 13                  pages 9060–9069, 2020. 1, 2, 7, 14
+[38] Nian Liu, Ni Zhang, and Junwei Han. Learning selective           [54] Xuebin Qin, Zichen Zhang, Chenyang Huang, Chao Gao,
+     self-mutual attention for rgb-d saliency detection. In CVPR,          Masood Dehghan, and Martin Jagersand. Basnet: Boundary-
+     pages 13756–13765, 2020. 1, 2, 5, 7, 14                               aware salient object detection. In CVPR, pages 7479–7489,
+[39] Nian Liu, Ni Zhang, Ling Shao, and Junwei Han. Learn-                 2019. 2
+     ing selective mutual attention and contrast for rgb-d saliency   [55] Xuebin Qin, Zichen Zhang, Chenyang Huang, Chao Gao,
+     detection. arXiv preprint arXiv:2010.05537, 2020. 2, 6, 7             Masood Dehghan, and Martin Jagersand. Basnet: Boundary-
+[40] Ruijin Liu, Zejian Yuan, Tie Liu, and Zhiliang Xiong. End-            aware salient object detection. In CVPR, pages 7479–7489,
+     to-end lane shape prediction with transformers. In IEEE Win-          2019. 7, 8, 13
+     ter Conference on Applications of Computer Vision, pages         [56] Jianqiang Ren, Xiaojin Gong, Lu Yu, Wenhui Zhou, and
+     3694–3702, 2021. 2                                                    Michael Ying Yang. Exploiting global priors for rgb-d
+[41] Yi Liu, Qiang Zhang, Dingwen Zhang, and Jungong Han.                  saliency detection. In CVPR workshops, pages 25–32, 2015.
+     Employing deep part-object relationships for salient object           1
+     detection. In ICCV, pages 1232–1241, 2019. 7, 8, 13              [57] Olaf Ronneberger, Philipp Fischer, and Thomas Brox. U-
+[42] Zhengyi Liu, Song Shi, Quntao Duan, Wei Zhang, and Peng               net: Convolutional networks for biomedical image segmen-
+     Zhao. Salient object detection for rgb-d image by single              tation. In International Conference on Medical image com-
+     stream recurrent convolution neural network. Neurocomput-             puting and computer-assisted intervention, pages 234–241,
+     ing, 363:46–57, 2019. 2                                               2015. 1, 2
+[43] Ao Luo, Xin Li, Fan Yang, Zhicheng Jiao, Hong Cheng, and         [58] Wataru Shimoda and Keiji Yanai. Distinct class-specific
+     Siwei Lyu. Cascade graph neural networks for rgb-d salient            saliency maps for weakly supervised semantic segmentation.
+     object detection. In ECCV, pages 346–364, 2020. 1, 2, 5, 7,           In ECCV, pages 218–234, 2016. 1
+     14                                                               [59] Karen Simonyan and Andrew Zisserman. Very deep convo-
+[44] Zhiming Luo, Akshaya Mishra, Andrew Achkar, Justin                    lutional networks for large-scale image recognition. In ICLR,
+     Eichel, Shaozi Li, and Pierre-Marc Jodoin. Non-local deep             2015. 3
+     features for salient object detection. In CVPR, pages 6609–      [60] Hugo Touvron, Matthieu Cord, Matthijs Douze, Francisco
+     6617, 2017. 1                                                         Massa, Alexandre Sablayrolles, and Hervé Jégou. Training
+[45] Vida Movahedi and James H Elder. Design and perceptual                data-efficient image transformers & distillation through at-
+     validation of performance measures for salient object seg-            tention. In ICML, pages 10347–10357, 2021. 2, 3
+     mentation. In CVPR Workshops, pages 49–56, 2010. 6, 8,           [61] Ashish Vaswani, Noam Shazeer, Niki Parmar, Jakob Uszko-
+     13                                                                    reit, Llion Jones, Aidan N Gomez, Łukasz Kaiser, and Illia
+[46] Yuzhen Niu, Yujie Geng, Xueqing Li, and Feng Liu. Lever-              Polosukhin. Attention is all you need. In NIPS, pages 5998–
+     aging stereopsis for saliency analysis. In CVPR, pages 454–           6008, 2017. 1, 2, 3, 4
+     461, 2012. 6, 7, 13                                              [62] Huiyu Wang, Yukun Zhu, Hartwig Adam, Alan Yuille, and
+[47] Hyeonwoo Noh, Seunghoon Hong, and Bohyung Han.                        Liang-Chieh Chen. Max-deeplab: End-to-end panoptic seg-
+     Learning deconvolution network for semantic segmentation.             mentation with mask transformers. In CVPR, pages 5463–
+     In ICCV, pages 1520–1528, 2015. 1                                     5474, 2021. 2
+[48] Youwei Pang, Lihe Zhang, Xiaoqi Zhao, and Huchuan Lu.            [63] Lijun Wang, Huchuan Lu, Yifan Wang, Mengyang Feng,
+     Hierarchical dynamic filtering network for rgb-d salient ob-          Dong Wang, Baocai Yin, and Xiang Ruan. Learning to de-
+     ject detection. In ECCV, pages 235–252, 2020. 1, 2, 7, 8,             tect salient objects with image-level supervision. In CVPR,
+     14                                                                    pages 136–145, 2017. 6, 8, 13
+[49] Youwei Pang, Xiaoqi Zhao, Lihe Zhang, and Huchuan Lu.            [64] Linzhao Wang, Lijun Wang, Huchuan Lu, Pingping Zhang,
+     Multi-scale interactive network for salient object detection.         and Xiang Ruan. Salient object detection with recurrent fully
+     In CVPR, pages 9413–9422, 2020. 1, 2, 5, 7, 8, 13                     convolutional networks. TPAMI, 41(7):1734–1746, 2018. 2
+[65] Tiantian Wang, Ali Borji, Lihe Zhang, Pingping Zhang, and        [81] Jia-Xing Zhao, Yang Cao, Deng-Ping Fan, Ming-Ming
+     Huchuan Lu. A stagewise refinement model for detecting                Cheng, Xuan-Yi Li, and Le Zhang. Contrast prior and fluid
+     salient objects in images. In ICCV, pages 4019–4028, 2017.            pyramid integration for rgbd salient object detection. In
+     1, 2                                                                  CVPR, pages 3927–3936, 2019. 2
+[66] Wenguan Wang, Qiuxia Lai, Huazhu Fu, Jianbing Shen, and          [82] Jia-Xing Zhao, Jiang-Jiang Liu, Deng-Ping Fan, Yang Cao,
+     Haibin Ling. Salient object detection in the deep learning            Jufeng Yang, and Ming-Ming Cheng. Egnet:edge guidance
+     era: An in-depth survey. TPAMI, 2021. 1                               network for salient object detection. In ICCV, pages 8779–
+[67] Wenguan Wang, Jianbing Shen, Xingping Dong, and Ali                   8788, 2019. 1, 2, 5, 6, 7, 8, 13
+     Borji. Salient object detection driven by fixation prediction.   [83] Rui Zhao, Wanli Ouyang, Hongsheng Li, and Xiaogang
+     In CVPR, pages 1711–1720, 2018. 1, 2                                  Wang. Saliency detection by multi-context deep learning.
+[68] Wenhai Wang, Enze Xie, Xiang Li, Deng-Ping Fan, Kaitao                In CVPR, pages 1265–1274, 2015. 1
+     Song, Ding Liang, Tong Lu, Ping Luo, and Ling Shao.              [84] Xiaoqi Zhao, Youwei Pang, Lihe Zhang, Huchuan Lu, and
+     Pyramid vision transformer: A versatile backbone for                  Lei Zhang. Suppress and balance: A simple gated network
+     dense prediction without convolutions. arXiv preprint                 for salient object detection. In ECCV, pages 35–51, 2020. 2,
+     arXiv:2102.12122, 2021. 2                                             5, 7, 8, 13
+[69] Jun Wei, Shuhui Wang, Zhe Wu, Chi Su, Qingming Huang,            [85] Xiaoqi Zhao, Lihe Zhang, Youwei Pang, Huchuan Lu, and
+     and Qi Tian. Label decoupling framework for salient object            Lei Zhang. A single stream network for robust and real-
+     detection. In CVPR, pages 13025–13034, 2020. 1, 2, 5, 7, 8,           time rgb-d salient object detection. In ECCV, pages 646–
+     13                                                                    662, 2020. 7, 14
+[70] Zhe Wu, Li Su, and Qingming Huang. Cascaded partial de-          [86] Sixiao Zheng, Jiachen Lu, Hengshuang Zhao, Xiatian Zhu,
+     coder for fast and accurate salient object detection. In CVPR,        Zekun Luo, Yabiao Wang, Yanwei Fu, Jianfeng Feng, Tao
+     pages 3907–3916, 2019. 7, 8, 13                                       Xiang, Philip HS Torr, et al. Rethinking semantic segmen-
+[71] Saining Xie and Zhuowen Tu. Holistically-nested edge de-              tation from a sequence-to-sequence perspective with trans-
+     tection. In CVPR, pages 1395–1403, 2015. 2                            formers. In CVPR, pages 6881–6890, 2021. 3
+[72] Qiong Yan, Li Xu, Jianping Shi, and Jiaya Jia. Hierarchical      [87] Huajun Zhou, Xiaohua Xie, Jian-Huang Lai, Zixuan Chen,
+     saliency detection. In CVPR, pages 1155–1162, 2013. 5, 8              and Lingxiao Yang. Interactive two-stream decoder for accu-
+[73] Chuan Yang, Lihe Zhang, Huchuan Lu, Xiang Ruan, and                   rate and fast saliency detection. In CVPR, pages 9141–9150,
+     Ming-Hsuan Yang. Saliency detection via graph-based man-              2020. 2, 7, 8, 13
+     ifold ranking. In CVPR, pages 3166–3173, 2013. 6, 8
+                                                                      [88] Tao Zhou, Deng-Ping Fan, Ming-Ming Cheng, Jianbing
+[74] Li Yuan, Yunpeng Chen, Tao Wang, Weihao Yu, Yujun Shi,                Shen, and Ling Shao. Rgb-d salient object detection: A sur-
+     Francis EH Tay, Jiashi Feng, and Shuicheng Yan. Tokens-               vey. Computational Visual Media, pages 1–33, 2021. 1
+     to-token vit: Training vision transformers from scratch on
+                                                                      [89] Tao Zhou, Huazhu Fu, Geng Chen, Yi Zhou, Deng-Ping Fan,
+     imagenet. In ICCV, 2021. 1, 2, 3, 4, 5, 6
+                                                                           and Ling Shao. Specificity-preserving rgb-d saliency detec-
+[75] Yun Zhai and Mubarak Shah. Visual attention detection in
+                                                                           tion. In ICCV, 2021. 1
+     video sequences using spatiotemporal cues. In ACM Inter-
+                                                                      [90] Chunbiao Zhu and Ge Li. A three-pathway psychobiologi-
+     national Conference on Multimedia, pages 815–824, 2006.
+                                                                           cal framework of salient object detection using stereoscopic
+     1
+                                                                           technology. In ICCV Workshops, pages 3008–3014, 2017. 6,
+[76] Jing Zhang, Deng-Ping Fan, Yuchao Dai, Saeed Anwar,
+                                                                           7
+     Fatemeh Sadat Saleh, Tong Zhang, and Nick Barnes. Uc-net:
+     Uncertainty inspired rgb-d saliency detection via conditional    [91] Xizhou Zhu, Weijie Su, Lewei Lu, Bin Li, Xiaogang Wang,
+     variational autoencoders. In CVPR, pages 8582–8591, 2020.             and Jifeng Dai. Deformable detr: Deformable transformers
+     7, 8, 14                                                              for end-to-end object detection. In ICLR, 2020. 2
+[77] Lu Zhang, Jianming Zhang, Zhe Lin, Huchuan Lu, and You
+     He. Capsal: Leveraging captioning to boost semantics for
+     salient object detection. In CVPR, pages 6024–6033, 2019.
+     1, 2
+[78] Miao Zhang, Sun Xiao Fei, Jie Liu, Shuang Xu, Yongri Piao,
+     and Huchuan Lu. Asymmetric two-stream architecture for
+     accurate rgb-d saliency detection. In ECCV, pages 374–390,
+     2020. 1, 7, 14
+[79] Miao Zhang, Weisong Ren, Yongri Piao, Zhengkun Rong,
+     and Huchuan Lu. Select, supplement and focus for rgb-d
+     saliency detection. In CVPR, pages 3472–3481, 2020. 2, 5,
+     7, 14
+[80] Xiaoning Zhang, Tiantian Wang, Jinqing Qi, Huchuan Lu,
+     and Gang Wang. Progressive attention guided recurrent net-
+     work for salient object detection. In CVPR, pages 714–722,
+     2018. 1, 2
+6. Supplementary materials                                           are shown in row III, IV, V in Table 5. We find that as LD  3
+                                                                     decreases, the computation costs decrease gradually while
+6.1. Ablation Study on RGB SOD Datasets                              the results are generally comparable. However, the model
+    We further report the results of ablation studies on four        performance on row IV is better than that on row V on
+RGB SOD datasets, i.e., DUTS, HKU-IS, PASCAL-S, and                  DUTLF-Depth and LFSD datasets. Thus, we set LD         3 = 4
+SOD, in Table 4 to demonstrate the effectiveness of our              and start to change LC from 8 to 6, 4, 2, respectively, which
+VST model components.                                                are shown in row VI, VII, VIII. It can be seen that the per-
+    The baseline model is using transformer encoder to ex-           formance on row VII is the best and the model has accept-
+tract patch tokens TrE and then directly using TrE to predict        able computational costs. Hence, we set LC = LD    3 = 4 and
+the saliency map with 1/16 scale by using MLP on each                LD2 =  L D
+                                                                              1  =  2 as our final model setting.
+patch token. Based on the baseline, we insert RGB conver-
+                                                                     6.3. More Visual Comparison with State-of-the-art
+tor right after the transformer encoder, shown as “+RC” in
+                                                                           Methods
+Table 4. Compared to the baseline, RC brings performance
+gains especially on the DUTS and PASCAL-S datasets,                      We give more visual comparison results with the state-
+which demonstrates its effectiveness. For other compo-               of-the-art RGB and RGB-D SOD methods in Figure 4
+nents, i.e., RT2T, multi-level token fusion, and multi-task          and Figure 5, respectively. It shows that our VST model
+transformer decoder, we get consistent conclusions with the          can handle well in many challenging scenarios, i.e., big
+ablation studies on RGB-D SOD datasets as follows.                   salient objects, cluttered backgrounds, foregrounds and
+    First, using bilinear upsampling (“+RC+Bili”) can sig-           backgrounds with very similar appearance, etc, while ex-
+nificantly improve the model performance while using our             isting methods are heavily disturbed in these scenarios. Be-
+proposed RT2T (“+RC+RT2T”) can further bring perfor-                 sides, we also show the boundary maps predicted by our
+mance gains, hence demonstrating the effectiveness of our            RGB VST and RGB-D VST models in Figure 4 and Fig-
+proposed RT2T. Second, based on “+RC+RT2T”, multi-                   ure 5, respectively. It can be seen that our models can pre-
+level token fusion (“+RC+RT2T+F”) can lead to better                 dict clear boundaries for salient objects.
+performance on all four datasets, which verifies its ef-
+fectiveness. Third, using multi-task transformer decoder
+(“+RC+RT2T+F+TMD”) can improve the model perfor-
+mance on all four datasets and it is also superior to the con-
+ventional two-stream decoder (“+RC+RT2T+F+C2D”).
+    To this end, the results of ablation studies on both RGB
+and RGB-D SOD datasets strongly demonstrate the effec-
+tiveness of our proposed VST components.
+
+6.2. Layer Number Study
+    We conduct experiments to study the optimal numbers of
+different transformer layers, i.e., LC in the transformer con-
+vertor and LD in the multi-task transformer decoder, jointly
+considering computational costs and model performance.
+Note that there are three decoder modules at three scales
+in the multi-task transformer decoder, thus we set different
+transformer layer numbers for them, i.e., LD    3 for 1/16 scale,
+LD2  for 1/8  scale, and  L D
+                            1  for 1/4 scale.  The  experimental
+results on four RGB-D SOD datasets, i.e., NJUD, DUTLF-
+Depth, STERE, and LFSD, are given in Table 5.
+    In our initial model setting, we set LC = LD    3 = 8. Since
+L2 and LD
+  D
+            1  are used  at relatively large  scales, we initially
+set both of them to 4, as shown in row I in Table 5. Then,
+we start to change the numbers of different layers.
+    We first reduce LD           D
+                       2 and L1 from 4 to 2 to save compu-
+tational costs. The experimental results on row II show that
+it can get comparable performance with less computational
+costs compared with row I. Hence, we set LD               D
+                                                   2 = L1 = 2
+                       D
+and start to change L3 from 8 to 6, 4, 2, respectively, which
+Table 4. Ablation studies of our proposed model on RGB SOD datasets. “RC” means RGB Convertor. “Bili” denotes bilinear upsampling
+and “F” means multi-level token fusion. “TMD” denotes our proposed token-based multi-task decoder, while “C2D” means using conven-
+tional two-stream decoder to perform saliency and boundary detection without using task-related tokens. The best results are labeled in
+blue.
+                               DUTS [63]                         HKU-IS [32]                      PASCAL-S [34]                       SOD [45]
+  Settings
+                 Sm           maxF Eξmax      MAE       Sm       maxF Eξmax       MAE     Sm       maxF Eξmax MAE          Sm       maxF Eξmax      MAE
+  Baseline       0.824        0.780 0.909     0.071     0.858    0.854 0.938      0.075   0.826    0.795 0.878 0.096       0.802    0.803 0.880     0.100
+  +RC            0.827        0.785 0.913     0.070     0.860    0.856 0.939      0.074   0.830    0.797 0.879 0.095       0.804    0.805 0.880     0.100
+  +RC+Bili       0.867        0.835 0.929     0.048     0.901    0.901 0.956      0.044   0.856    0.827 0.891 0.074       0.833    0.836 0.891     0.077
+  +RC+RT2T       0.881        0.856 0.934     0.043     0.914    0.918 0.961      0.037   0.864    0.838 0.896 0.070       0.844    0.850 0.894     0.069
+  +RC+RT2T+F     0.895        0.874 0.939     0.039     0.925    0.932 0.966      0.032   0.871    0.845 0.897 0.068       0.851    0.861 0.899     0.068
+  +RC+RT2T+F+TMD 0.896        0.877 0.939     0.037     0.928    0.937 0.968      0.030   0.873    0.850 0.900 0.067       0.854    0.866 0.902     0.065
+  +RC+RT2T+F+C2D 0.891        0.870 0.937     0.040     0.924    0.931 0.966      0.033   0.869    0.844 0.896 0.069       0.852    0.860 0.898     0.067
+
+Table 5. Comparison of using different numbers of transformer layers in our VST model. The final model setting is labeled in blue.
+ ID      Layer Num    MACs Params               NJUD [26]                   DUTLF-Depth [52]                STERE [46]                     LFSD [33]
+      LC LD3   LD
+                2  LD
+                    1   (G)   (M) Sm           maxF Eξmax       MAE     Sm    maxF Eξmax MAE        Sm      maxF Eξmax    MAE     Sm      maxF Eξmax     MAE
+  I    8  8     4   4 48.35 119.30 0.925       0.925 0.955      0.033   0.940 0.947 0.966 0.026     0.910   0.902 0.948   0.039   0.878   0.884 0.914    0.066
+  II   8  8     2   2 36.78 113.39 0.923       0.922 0.955      0.035   0.943 0.947 0.968 0.025     0.911   0.904 0.948   0.039   0.874   0.878 0.908    0.069
+ III   8  6     2   2 36.20 110.43 0.921       0.920 0.952      0.036   0.940 0.945 0.966 0.026     0.910   0.904 0.948   0.040   0.875   0.883 0.911    0.067
+ IV    8  4     2   2 35.61 107.47 0.921       0.920 0.951      0.036   0.942 0.947 0.968 0.026     0.911   0.904 0.949   0.040   0.876   0.880 0.912    0.068
+  V    8  2     2   2 35.03 104.52 0.922       0.921 0.952      0.036   0.940 0.944 0.965 0.026     0.912   0.906 0.949   0.039   0.873   0.875 0.908    0.068
+ VI    6  4     2   2 33.30  95.65 0.923       0.921 0.952      0.036   0.943 0.948 0.968 0.024     0.913   0.906 0.949   0.039   0.875   0.878 0.912    0.067
+ VII   4  4     2   2 30.99  83.83 0.922       0.920 0.951      0.035   0.943 0.948 0.969 0.024     0.913   0.907 0.951   0.038   0.882   0.889 0.921    0.061
+ VIII 2   4     2   2 28.68  72.00 0.923       0.921 0.953      0.036   0.938 0.943 0.963 0.028     0.912   0.906 0.950   0.039   0.881   0.887 0.917    0.062
+
+  Image      GT      VST    GateNet    CSF       LDF            MINet     ITSD      EGNet     TSPOA         AFNet   PoolNet       CPD      BASNet       PiCANet
+                             [84]      [20]      [69]            [49]      [87]      [82]      [41]          [17]     [35]        [70]      [55]          [37]
+                    Figure 4. Qualitative comparison against state-of-the-art RGB SOD methods. (GT: ground truth)
+Image   Depth   GT     VST    BBS-Net CoNet HDFNet Cas-Gnn CMW     ATST    cmMS    DANet PGAR    s2 MA   UC-Net SSFRGBD JLDCF A2dele
+                               [16]    [25]  [48]    [43]   [31]    [78]    [29]    [85]  [6]     [38]    [76]    [79]   [18]  [53]
+                     Figure 5. Qualitative comparison against state-of-the-art RGB-D methods. (GT: ground truth)

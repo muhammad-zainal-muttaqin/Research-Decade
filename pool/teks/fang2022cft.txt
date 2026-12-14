@@ -1,0 +1,718 @@
+Cross-Modality Fusion Transformer for Multispectral Object Detection
+
+                                                                                                Fang Qingyun, Han Dapeng, Wang Zhaokui∗
+                                                                                      School of Aerospace Engineering, Tsinghua University, Beijing, 100084 China
+
+                                          Abstract
+                                             Multispectral image pairs can provide combined information, making object detection applications more reliable and robust in the
+                                          open world. To fully exploit the different modalities, a simple yet effective cross-modality feature fusion approach, named Cross-
+                                          Modality Fusion Transformer (CFT) is presented in this paper. Unlike prior CNNs-based works, our network learns long-range
+                                          dependencies and integrates global contextual information in the feature extraction stage under the guidance of the Transformer
+arXiv:2111.00273v4 [eess.IV] 4 Oct 2022
+
+                                          scheme. More importantly, by leveraging self attention of the Transformer, the network can naturally execute intra-modality and
+                                          inter-modality fusion simultaneously, and robustly capture the latent interactions between RGB and thermal domains. Thereby the
+                                          performance of multispectral object detection is improved significantly. Extensive experiments and ablation studies on multiple
+                                          datasets demonstrate that the proposed scheme is effective and obtains state-of-the-art detection performance. Our code and models
+                                          are available at https://github.com/DocF/multispectral-object-detection.
+                                          Keywords:
+                                          Cross-modality, feature fusion, multispectral object detection, Transformer
+
+                                          1. Introduction
+
+                                             In real-world object detection applications, the environment
+                                          is often open and dynamic, requiring models and algorithms
+                                          to deal with the challenges caused by openness, such as rain,
+                                          fog, occlusions, poor lighting, low resolution, etc. It is difficult
+                                          for an algorithm to use only visible-band sensor data to achieve
+                                          high accuracy under these conditions. Hence, the multispec-
+                                          tral imaging technology is being adopted, given its ability to
+                                          provide the combined information coming from multispectral
+                                          cameras e.g., visible and thermal. By fusing the complemen-
+                                          tarity of different modalities, the perceptibility, reliability, and
+                                          robustness of the detection algorithms can be improved.
+                                             Recent advances in convolutional neural networks (CNNs),
+                                          more specifically, the invention of two-stream CNN-based
+                                          detectors, have increased detection performance in the field
+                                          of multispectral object detection[1–11]. In addition, some
+                                          challenging multispectral datasets, e.g., FLIR[12], LLVIP[13],
+                                          VEDAI[14], have also driven the advancement of this technol-
+                                          ogy.
+                                             Figure 1 illustrates the advantages of multispectral images
+                                          over visible-only or thermal-only images under different condi-                     Figure 1: Visible-infrared paired examples from LLVIP. The paired images in
+                                                                                                                              the first row are captured in nighttime traffic scenes. Compared with the visual
+                                          tions. However, the exploitation of multispectral data will raise                   image on the left, the thermal image on the right can capture a clearer contours
+                                          new challenges: How to integrate the representations to fully                       of pedestrians under insufficient illumination conditions. Besides, the thermal
+                                          take advantage of the inherent complementarity between differ-                      image also captures pedestrians obscured by a pillar. The paired images in the
+                                          ent modalities? And how to design an effective cross-modality                       second row are captured in daytime. During well-lit daytime, the visual image
+                                                                                                                              has more details, such as edges, textures, and colors, than thermal images. With
+                                          fusion mechanism for maximum performance gain?                                      these details, we can easily find the driver hidden in the motor three wheeler.
+                                                                                                                              However, the driver is difficult to be found in the thermal image. Zoom in to
+                                                                                                                              see details.
+                                             ∗ Corresponding author
+
+                                             Email addresses: fqy17@mails.tsinghua.edu.cn (Fang Qingyun),
+                                          dphan@mail.tsinghua.edu.cn (Han Dapeng),
+                                          wangzk@tsinghua.edu.cn (Wang Zhaokui)
+
+                                          Preprint submitted to Journal of Elsevier                                                                                                          October 5, 2022
+   In the prior works, no matter how to design the modal fu-              two categories, one is focued on the input features (“macro”
+sion mechanism, they are all mostly based on deep convolu-                level), and the other is focued on constructing the fusion func-
+tional neural networks[1, 3, 5, 8, 9]. There is considerable liter-       tions (“micro” level).
+ature that has proven that CNNs can have strong representation               Macro level. On this level, researchers aim to solve the prob-
+learning capabilities within a single intra-modal reasoning [15–          lem of where to fuse, that is, which stage of the input features to
+22], especially for visual modality. However, it is non-trivial           choose to fuse. Most of them explore the best fusion stage by
+to extend them to cross-modality fusion or modality interac-              designing the macro network architectures. The first study of
+tion to fully exploit the inherent complementarity. The convo-            this type [35] investigates two deep fusion architectures (early
+lution operator of CNNs can be described as a non-fully con-              fusion and late fusion) and analyzes their performance on multi-
+nected graph in which each spatial position in the feature maps           spectral data. To explore the potential of deep models for mul-
+is consider as a node. Since the convolution operator has a non-          tispectral pedestrian detection further, Liu et al. [1] designed
+global receptive field, the information is only integrated in a lo-       another two ConvNet fusion architectures (halfway fusion and
+cal area. In contrast, the self attention operator of Transformer         score fusion) and demonstrated that the halfway fusion model
+[23] can be regarded as a fully connected graph, so it can learn          achieved the best detection synergy. Since then, several subse-
+long-range dependencies and its receptive field can be global.            quent works[3, 4, 8, 36] illustrated that the halfway fusion over-
+Therefore, the self attention of Transformer provides a natural           whelmingly outperforms the other three fusion architectures.
+mechanism which is more suitable for connecting multimodal                   Mirco level. Besides the macro network architectures, the
+signals than the convolution of CNNs. Multimodal Transform-               construction of fusion function is another key point for com-
+ers have been applied to various tasks including image segmen-            plementary learning of modality interaction. Naturally, the
+tation [24, 25], cross-modal sequence generation[26, 27], video           most straightforward way is to utilize concatenation, element-
+retrieval[28, 29] and image/video captioning/classification [30–          wise addition, element-wise average/maximum, and element-
+34]. However, there is no work which designs the Transformer              wise cross product to merge feature maps of RGB and ther-
+for multispectral object detection in the literature.                     mal modalities directly. Two variations of novel Gated Fusion
+   We propose a novel and effective multispectral fusion ap-              Units (GFU) [37] are proposed in GFD-SSD to investigate the
+proach, which is called Cross-Modality Fusion Transformer                 combination of feature maps generated by the two SSD mid-
+(CFT), to explore the potential of Transformer in the applica-            dle layers. Zhang et. al. [6] proposed a novel cycle fuse-and-
+tion of multispectral object detection. Specifically, our CFT             refine module to improve the multispectral feature fusion while
+modules are embedded in the feature extraction backbone in                achieving the complementary/consistency balance of the fea-
+order to integrate global contextual information from different           tures. Transformer[23] is originally a classic Natural Language
+modalities. To the best of our knowledge, this is the first work          Processing (NLP) model proposed by the Google team in 2017.
+adopting the Transformer for multispectral object detection.              However, due to its strong representation ability and concise
+   Contributions: (1) We introduce a new and powerful two-                model, it has been extended to computer vision and multimodal
+stream backbone that enhances one modality from another                   fields in recent years [24–34]. Different from the prior methods,
+modality under the guidance of the Transformer scheme. (2)                a Transformer-based scheme is proposed to fuse intra-modal
+We propose a simple yet effective CFT module, and give the-               and inter-modal information for multispectral object detection
+oretical insights into it, showing that the CFT module simul-             in current paper.
+taneously fuses the intra-modality and inter-modality features.
+(3) Considerable experiments show that the current method                 3. Methodology
+achieves state-of-the-art performance on three public datasets.
+                                                                             Overview. To demonstrate the effectiveness of our proposed
+                                                                          CFT fusion module, we extend the framework of YOLOv5,
+2. Related work
+                                                                          to enable multispectral object detection. To be precise, we
+ Fusing the features of two modalities is the core problem in             redesign the YOLOv5 feature extraction network as a two-
+multispectral object detection, which can be described as                 stream backbone, which is similar to GFD-SSD and embedded
+                                                                          the CFT modules to facilitate modal fusion and modal inter-
+          FFused = F (FR , FT ) = F (φR (IR ) , φT (IT )) .    (1)        action, named as Cross-Modality Fusion Backbone (CFB). An
+                                                                          illustration of our Cross-Modality Fusion Backbone and Cross-
+IR and IT represents the input RGB image and the input Ther-              Modality Fusion Transformer is presented in Fig. 2.
+mal image, respectively. FR denotes the RGB feature maps and                 Details. Specifically, given the intermediate RGB convo-
+FT denotes the Thermal feature maps. The feature extraction               lution feature maps FR ∈ RC×H×W , and thermal convolution
+functions of networks, φR (.) and φT (.), are applied to generate         feature maps FT ∈ RC×H×W , the sentences IR ∈ RHW×C and
+the feature maps for the different modal input images. FFused             IT ∈ RHW×C are obtained by flattening each feature map and
+indicates the fused feature maps, and F (.) is the function of            permuting the order of the matrices. Second, we concate-
+fusion. In the Eq. (1), multi-modality fusion can be divided              nate the sentences of each modality and add a learnable posi-
+into two aspects: input variable (i.e., input features), and fu-          tional embedding, which is a trainable parameter of dimension
+sion functions. Following the idea of Eq. (1), the previously             2HW × C, to get the input sentences I ∈ R2HW×C of the Trans-
+published investigations in the literature can also be sorted into        former. The positional embedding enables the model to dif-
+                                                                      2
+                           Cross-Modality Fusion Backbone                                                                                           Cross-Modality Fusion Transformer
+                                                                                                                                                        )                              )
+                                  320×320×64           160×160×128               80×80×256                  40×40×512                 20×20×1024       𝐅&'                            𝐅('
+                                        𝐅&*                   𝐅&.
+                                                                                    𝐅&+
+                                                                                                                𝐅&,                      𝐅&-
+
+                             𝒉𝟏                 𝒉𝟐                  𝒉𝟑                       𝒉𝟒                            𝒉𝟓
+
+                                                                                                                                                                        MLP
+                                                                                                                                                                     Layer Norm
+   RGB 640×640×3
+
+                                                                          CFT           𝐏+            CFT             𝐏,        CFT            𝐏-       𝟖×
+                                                                                                                                                                     Multi-Head
+                                                                                                                                                                       LayerNorm
+                                                                                                                                                                      Layer
+                                                                                                                                                                     Layer
+                                                                                                                                                                             Norm
+                                                                                                                                                                           Norm
+                                                                                                                                                                     Attention
+                                                                                                                                                                     Layer Norm
+                            𝝋𝟏                  𝝋𝟐                  𝝋𝟑                       𝝋𝟒                            𝝋𝟓                       Positional
+                                                                                                                                                    Embedding
+                                                                                                               𝐅(,                       𝐅(-
+                                                                                  𝐅(+
+                                     𝐅(*                𝐅(*                                                                                            𝐅&'                            𝐅('
+  Thermal 640×640×3
+                              320×320×64             160×160×128                80×80×256                   40×40×512                 20×20×1024
+
+Figure 2: Framework of Cross-Modality Fusion Backbone. The backbone has two parts: a two-stream feature extraction network and three Cross-Modality Fusion
+Transformer modules. Among them, hi and ϕi are the convolution modules of the RGB and thermal branches, FRi and FT i are the feature maps of their respective
+modalities, and Pi represents the input of the subsequent feature pyramid. The right side shows the design details of the Cross-Modality Fusion Transformer module.
+
+ferentiate spatial information between different tokens at train          quences I,
+time[23]. Third, the input sequence I is projected onto three Region Proposal Regions                           FC    Classification
+weight matrices to compute a set of queries, keys and values     Network                    O = MLP(Z    00
+                                                                                                            ) + Z00
+                                                                                                                    ,                                                                       (7)
+                                                                                       ROI    = FC2FC GELU FC1 (Z00 ) + Z00
+                                                                                                                      
+(Q, K and V),                                                                                                                                                                               (8)
+                                                                                      Pooling     Layers
+                                                                                                Feature Maps
+                                   Q = IWQ ,
+                                               Image                     CNN
+                                                                                          (2)          where Z00 = Z0 + I. Finally, exploiting theBounding-box
+                                                                                                                                                     inverse operation of
+                                                                                                                                          FC
+                                                                                                                                                    Regression
+                                                                                                       the first step, the output sentences O are converted    into the re-
+                                   K = IWK ,                                              (3)          calibration results F0R and F0T and added to the original modality
+                                   V = IW ,     V
+                                                                                          (4)          branch as complementary information.
+                                                                                                          Implementations. The parameter amount and computa-
+where WQ ∈ RC×DQ , WK ∈ RC×DK and WV ∈ RC×DV are weight                                                tional complexity of a standard Transformer block can be for-
+matrices. Moreover, DQ , DK and DV are equal in our Trans-                                             malized as
+former , i.e., DQ = DK = DV = C. Fourth, the self attention
+layer uses the scaled dot products between Q and K to compute                                                              Params ∼ O(Transformer) = 4HWC + 8C 2 ,                          (9)
+the attention weights and then multiply by the values to infer                                              FLOPs ∼ Ω(Transformer) = 12HWC + 2(HW) C.            2                2
+                                                                                                                                                                                       (10)
+the refined output Z,
+                                                                                                       A CFT module has 8 duplicate Transformer blocks, as shown in
+                                           QK                            T !                           Fig. 2. In addition, since the dimension of the input sentences I
+          Z = Attention(Q, K, V) = softmax √    V,                                        (5)          is 2HW × C, the actual expression of HW in the above Eq. (9)
+                                             DK
+                                                                                                       and (10) is 2HW. Apart from the Parameters and the Floating
+                                                                                                       Point Operations (FLOPs) , the memory access also needs to
+where √1D is a scaling factor for preventing the softmax func-
+          K                                                                                            be considered [39], especially when calculating the dot product
+tion from falling into a region with extremely small gradients
+                                                                                                       of queries and keys, an intermediate matrix of 2HW × 2HW
+when the magnitude of dot products grow large. To encapsu-
+                                                                                                       dimensions will be generated. When the input picture size is
+late multiple complex relationships from different representa-
+                                                                                                       640 × 640, after two downsamplings (H = W = 160), the ele-
+tion subspaces at different positions, the multi-head attention
+                                                                                                       ments of the matrix QKT exceed 2.4G, which is unacceptable
+mechanism is adopted,
+                                                                                                       for ordinary computers.
+                                                                                                          For reducing expensive computation, our solution is to use
+    Z0 = MultiHead(Q, K, V) = Concat (Z1 , . . . , Zh ) WO ,
+                                                                                        (6)          a global average pooling that downsamples the feature maps
+    Zi = Attention QWiQ , KWiK , VWVi .                                                                to a low and fixed resolution of H = W = 8 before passing
+                                                                                                       them to the Transformer block. And the output is upsampled
+The subscript h denotes the number of heads, and WO ∈ Rh·C×C                                           by bilinear interpolation to the original resolution before being
+denotes the projected matrix of Concat (Z1 , . . . , Zh ). Then the                                    added to the original mode branch. In this way, the number of
+Transformer uses a two-layer fully connected feed-forward net-                                         parameters and computational complexity of our multispectral
+work with a GELU [38] activation in between to calculate the                                           detector are acceptable (cf. the Parameters and FLOPs in Table
+output sequences O, which are of the same shape as input se-                                           2).
+                                                                                                  3
+                                                                       C1                             C HW           C HW+1                                  C2HW
+                                            L1  α1,1                            α1,2        ···     α1,HW          α1,HW+1        α1,HW+2       ···        α1,2HW
+                                                                                                                                                                     
+                                                                                                                                                                      
+                                                      α2,1                     α2,2        ···     α2,HW          α2,HW+1        α2,HW+2       ···        α2,2HW
+                                                                                                                                                                     
+                                                        .                       ..         ..         ..              ..             ..        ..            ..
+                                                                                                                                                                          
+                                                          ..                     .            .        .               .              .           .           .
+                                                                                                                                                                            
+                                                                                                                                                                              
+                                           LHW  αHW,1
+                                                           
+                                   T !
+                                                                                αHW,2                 αHW,HW       αHW,HW+1        αHW,HW+2               αHW,2HW 
+                                                                                                                                                                                
+                                QK                                                            ···                                                 ···
+                    α = softmax √      =                                                                                                                                        ,        (11)
+                                         LHW+1 αHW+1,1                     αHW+1,2        ···    αHW+1,HW     αHW+1,HW+1      αHW+1,HW+2      ···    αHW+1,2HW 
+                                                            
+                                  DK
+                                                              αHW+2,1       αHW+2,2        ···    αHW+2,HW     αHW+2,HW+1      αHW+2,HW+2      ···    αHW+2,2HW 
+                                                                                                                                                                             
+                                                                 .             ..          ..         ..            ..              ..         ..         ..
+                                                                                                                                                                                
+                                                                   ..          .             .        .             .               .            .        .
+                                                                                                                                                                                  
+                                                                                                                                                                                    
+                                          L2HW α2HW,1                           α2HW,2               α2HW,HW       α2HW,HW+1       α2HW,HW+2             α2HW,2HW
+                                                                     
+                                                                                              ···                                                 ···
+
+                 As mentioned before, YOLOv5 is chosen to be our basic de-                                4. Experiment
+             tector. By adding an additional branch for the extraction of ther-
+             mal features, it is transformed into a two-stream convolutional                              4.1. Datasets
+             neural network, which constitutes the baseline. In other words,
+             the difference between the baseline and our transformer-based                                   All experments are evaluated on three benchmark datasets,
+             fusion detection algorithm is only the CFT module.                                           i.e, FLIR[12] , LLVIP[13] and VEDAI[14].
+                 Why Transformer? The main idea behind our module is                                         FLIR. The FLIR ADAS dataset is a challenging multispec-
+             leveraging the self attention mechanism to learn the binary rela-                            tral object detection dataset that includes day and night scenes.
+             tionship of RGB and thermal modalities, more precisely, lever-                               There are a lot of unaligned image pairs in the original data
+             aging the correlation matrix to weight each position of the input                            set, which makes network training difficult. Therefore, an
+             feature maps. It can be formulated as Eq.(11). In the formula,                               “aligned” version [6] is recently released that manually removes
+             αi, j represents the correlation between the i-th position and the                           unaligned visible-thermal image pairs. This new dataset con-
+              j-th position on the feature maps. According to the Eq. (11),                               tains 5,142 well-aligned multispectral image pairs, of which
+             four matrix blocks can be inferred naturally, when calculating                               4,129 pairs are used for training and 1,013 pairs are used for
+             the correlation matrix α. Two of them are intra-modality corre-                              testing and cover three object categories: “person”, “car” and
+             lation matrix blocks (RGB and thermal), and the other two are                                “bicycle”. We conduct experiments on the ”aligned” version
+             inter-modality correlation matrix blocks, as illustrated in Fig.                             of the FLIR dataset in current work, and for convenience, the
+             3.                                                                                           FLIR that appears later all refer to its ”aligned” version.
+                                                                                                             LLVIP. LLVIP is a very recently released visible-infrared
+                                                                                                          paired pedestrians dataset for low-light vision. This dataset
+                              RGB intra-modality                             Inter-modality               contains 33672 images, or 16836 pairs, most of which were
+                                 Correlation     𝐻𝑊             𝐻𝑊            Correlation                 taken in low-light environments, and all of the images are
+                                                                                                          strictly spatio-temporal aligned.
+                                       𝐻𝑊                                    𝐻𝑊                              VEDAI. In addition to the above two ground-view datasets,
+                                                                                                          we also test our method on VEDAI which is a multispectral
+                    𝛂=                                                                                    aerial imagery dataset for vehicle detection. The dataset con-
+                                                                                                          tains nine vehicle classes for a total of more than 3700 anno-
+                                       𝐻𝑊                                    𝐻𝑊                           tated targets in more than 1200 images in two different resolu-
+                                                                                                          tions (1024 × 1024 and 512 × 512). Both RGB and IR modali-
+                                                                                                          ties are available for each image.
+                               Inter-modality    𝐻𝑊             𝐻𝑊 Thermal intra-modality
+                                Correlation                             Correlation
+                                                                                                          4.2. Experimental Settings
+                             Figure 3: Illustration of the correlation matrix α.                          4.2.1. Loss Function
+                                                                                                             In this section, the loss functions utilized for training our pro-
+                Hence, with the help of Transformer, we don’t need to care-                               posed mutlispectral object detectors is introduced. Formally,
+             fully design the modal fusion module. We just need to sim-                                   the overall loss function is a sum of the bounding-box regres-
+             ply splice the multi-modal features into a sequence, and then                                sion loss (Lbox ), the classification loss(Lcls ) and the confidence
+             the Transformer can automatically perform simultaneous intra-                                loss (Lconf ),
+             modality and inter-modality information fusion and robustly
+             capture the latent interactions between RGB and hermal do-                                                 Ltotal = Lbox + Lcls + Lconf
+                                                                                                                                                                                          (12)
+             mains.                                                                                                            = Lbox + Lcls + Lnoobj + Lobj ,
+                                                                                                      4
+
+roposal   Regions                                         FC                Classification
+where,                                                                             where,
+                                                                                                             Z 1
+               2
+             S X
+             X N
+                                                                                                   APi =           Pi (r) dr
+   Lbox =              1ob  j
+                        i, j · LGIoUi                                                                         0
+             i=0 j=0
+                                                                                                             Z 1
+               2
+             S X
+               N
+                                                                                                         =         Precision d(Recall)         (18)
+             X                                                                                                0
+         =             1ob  j
+                        i, j · [1 − GIoUi ]                             (13)                                 Z 1
+                                                                                                                     TP      TP
+             i=0 j=0                                                                                     =                d
+                                                                                                              0    TP + FP TP + FN
+             S2 X
+                N
+                                     Bgi ∩ Bip Bci \(Bgi ∪ Bip )
+             X                 "                                 #
+         =           1ob   j
+                             ·   1 −           +                   ,               TP means true positive, which is that a predicted box by de-
+             i=0 j=0
+                      i, j
+                                     Bgi ∪ Bip        Bci                          tectors and the ground truth (GT) meet the intersection over
+             S2 X
+             X  N                  X                                               union (IoU) threshold; otherwise, it will be considered as a
+   Lcls =              1ob  j
+                        i, j ·                pi (c) log ( p̂i (c)) ,   (14)       false positive (FP). False negative (FN) means there is a true
+             i=0 j=0             c∈ classes                                        target, but the detector doesn’t find it. Equation (18) indicates
+              S2 X
+              X  N                                                                 that AP is the integral of the Precision-Recall Curve (PRC)
+   Lnoobj =              1noob j
+                                 · (ci − ĉi )2 ,                       (15)       for each category. mAP50 computes the mean of all the AP
+                          i, j
+               i=0 j=0                                                             values for all categories at IoU=0.50 in the Eq. (17). Simi-
+             S2 X
+                N
+                                                                                   larly, mAP75 calculate the mean at IoU=0.75. mAP is the pri-
+             X
+   Lobj =              1ob  j                                                      mary challenge metric, which can be formulated as the mean
+                        i, j · (ci − ĉi ) .
+                                          2
+                                                                        (16)
+             i=0 j=0                                                               at IoU=0.50:0.05:0.95. Obviously, it is much stricter than the
+                                                                                   other two metrics.
+As Eq. (13) shows, Generalized Intersection over Union (GIoU)
+loss[40] is employed as the predicted box regression loss. GIoU
+loss can be a better choice compared to IoU loss, no matter                        4.4. Ablation Study
+which IoU-based performance measure is ultimately used. S 2                           In Table 1, the detection performances on different datasets
+and N denote the number of image grids during prediction and                       (FLIR, LLVIP, and VEDAI) are compared. The best records
+the number of the predicted boxes in each grid. Bg , B p , and                     and the improvements are marked in bold and by ↑, respec-
+Bc are the ground truth, the predicted box, and the smallest                       tively. The mAP values of the RGB-only and thermal-only
+enclosing box surrounding Bg and B p , respectively. The co-                       YOLOv5 on the FLIR dataset are 31.8% and 39.5% respec-
+efficient 1ob  j
+           i, j indicates whether the jth predicted box of the ith                 tively, and the thermal-only detection result surpasses the RGB-
+grid is a positive sample. The classification loss Lcls takes the                  only, which also appears in the LLVIP dataset. However, on the
+cross-entropy form, p(c) represents the probability that the real                  VEDAI dataset, the RGB-only YOLOv5 performs slightly bet-
+sample is class c, and p̂(c) represents the probability that the                   ter than the thermal-only one (mAP: ↑0.1). It is possible that
+network predicts the sample to be class c. The last confidence                     there are a lot of low-light scenes in FLIR and LLVIP, resulting
+loss consists of two components, Lnoobj and Lobj , both of which                   in the loss of effective target areas. Furthermore, comparing the
+are squared-error losses. The coefficient 1noob
+                                             i, j
+                                                  j
+                                                    in Eq. (15) has                mAP of the thermal-only YOLOv5 and the two-stream base-
+the opposite definition to the previous coefficient 1ob  j                         line, the simple two-stream network cannot fully exploit the
+                                                     i, j . Finally,
+c and ĉ is represents the true value of the confidence and the                    inherent complementarity between different modalities. What
+predicted confidence by the network.                                               is more, these coarse approaches may increase the difficulty of
+                                                                                   network learning and aggravate the imbalance of the modalities,
+4.2.2. Training Details                                                            which results in performance degradation. It can be observed
+   We use an stochastic gradient descent (SGD) optimizer with                      in Table 1 that, with our proposed CFT, the performance of the
+an initial learning rate of 1e-2, a momentum of 0.937, and                         detector has improved on all three datasets. Especially for the
+a weight decay of 0.0005. All models are trained on two                            VEDAI dataset, the evaluation metric mAP75 is increased by
+NVIDIA® TITAN RTX™ GPUs for 200 epochs with a batch                                18.2%, and mAP is elevated by 9.2%.
+size of 32. In pursuit of better performance, we adopt the                            To present the general effectiveness of our CFT, we fur-
+YOLOV5 model pre-trained on the COCO dataset [41] as                               ther combine the CFT module with other classical detectors,
+weight initialization. As for data augmentation, we use the                        i.e., YOLOv3[43] and Faster R-CNN[18], and test them on the
+Mosaic method [42] which mixes four training images in one                         FLIR dataset. The results of the experiments are evaluated in
+image.                                                                             Table 2. Evaluation metrics include both efficiency (i.e., net-
+                                                                                   work parameters and GFLOPs) and effectiveness (i.e., mAP50,
+4.3. Evaluation Metrics                                                            mAP75, and mAP). As shown in Table 2, the proposed CFT
+   All models are evaluated with three object detection metrics                    module improves the performance of multispectral object de-
+introduced with MS-COCO: mean Average Precision (mAP),                             tection using either the one-stage or two-stage detector by a
+mAP50 and mAP75.                                                                   clear margin. Specifically, the CFT approach achieves a 5.7%
+                       n           n Z
+                                                                                   gain on mAP50, a 3.5% increment of mAP75, and a 2.8%
+                    1X          1X 1                                               advancement over mAP (on YOLOV5). When combing with
+              mAP =       APi =         Pi (r) dr                       (17)
+                    n i=0       n i=0 0                                            YOLOV3, the performance gains are 4.0%, 1.4%, and 2.2%,
+                                                                               5
+                            Table 1: Comparisons of performances with different datasets in terms of mAP50, mAP75, and mAP.
+                         Dataset           Modality           Method            mAP50           mAP75             mAP
+                                            RGB             YOLOV5        67.8                   25.9             31.8
+                                           Thermal          YOLOV5        73.9                   35.7             39.5
+                         FLIR
+                                           RGB+T          + Two Stream    73.0                   32.0             37.4
+                                           RGB+T             + CFT     78.7 (↑5.7)            35.5 (↑3.5)      40.2 (↑2.8)
+                                            RGB             YOLOV5        90.8                   51.9             50.0
+                                           Thermal          YOLOV5        94.6                   72.2             61.9
+                         LLVIP
+                                           RGB+T          + Two Stream    95.8                   71.4             62.3
+                                           RGB+T             + CFT     97.5 (↑1.7)            72.9 (↑1.5)      63.6 (↑1.3)
+                                            RGB             YOLOV5        74.3                    46.9            46.2
+                         VEDAI             Thermal          YOLOV5        74.0                    46.8            46.1
+                                           RGB+T          + Two Stream    79.7                    47.7            46.8
+                                           RGB+T             + CFT     85.3 (↑5.6)            65.9 (↑18.2)     56.0 (↑9.2)
+
+Table 2: Comparisons of performances on the FLIR dataset in terms of network parameters (Param.), Giga Floating Point Operations (GFLOPs), mAP50, mAP75,
+and mAP.
+ Modality              Method               Detector            Param.            GFLOPs             mAP50             mAP75               mAP
+ RGB               CSPDarknet53                                 47.06M             115.58             67.8              25.9               31.8
+ Thermal           CSPDarknet53                                 47.06M             115.58             73.9              35.7               39.5
+                                           YOLOV5
+ RGB+T             + Two Stream                                 73.72M             190.14             73.0              32.0               37.4
+ RGB+T                + CFT                                    206.03M             224.40          78.7 (↑5.7)       35.5 (↑3.5)        40.2 (↑2.8)
+ RGB                Darknet53                                   61.50M             154.67             58.3              19.8               25.7
+ Thermal            Darknet53              YOLOV3               61.50M             154.67             73.6              31.3               36.8
+ RGB+T             + Two Stream                                102.12M             256.46             72.3              30.6               36.1
+ RGB+T                + CFT                                    234.44M             290.73          76.3 (↑4.0)       32.0 (↑1.4)        38.3 (↑2.2)
+ RGB                 Resnet53                                   41.13M              75.59             64.9              21.1               28.9
+ Thermal             Resnet53                                   41.13M              75.59             74.4              32.5               37.6
+                                         Faster R-CNN
+ RGB+T             + Two Stream                                 64.61M             102.50             73.1              32.0               37.1
+ RGB+T                + CFT                                    196.93M             136.77          77.5 (↑4.3)       34.6 (↑2.6)        39.2 (↑2.1)
+
+respectively. When adopting Faster R-CNN as the basic detec-                   themral intra-modality correlation matrix block is (64, 64) to
+tor, our CFT outperforms the baseline by 4.3%, 2.6%, 2.1% in                   (127, 127), and the rest are two inter-modality correlation ma-
+terms of mAP50, mAP75, and mAP, respectively.                                  trix blocks. The illustration in Fig. 7 that shows the coordi-
+   Additionally, to evaluate the detection results more intu-                  nate range of the RGB intra-modality correlation matrix block
+itively, we qualitatively compare the proposed CFT with base-                  as (0, 0) to (63, 63) and the themral intra-modality correlation
+lines on FLIR, LLVIP, and VEDAI datasets, in Fig. 4, Fig. 5                    matrix block as (64, 64) to (127, 127), and the rest as two inter-
+and Fig. 6, respectively. Visually, even for densely obscured                  modality correlation matrix blocks, serves as further confirma-
+objects, our CFT method can still detect all objects, while the                tion. Two inter-modality correlation matrix blocks also exhibit
+baselines have multiple false positives (FPs) or false negatives               some symmetry, as shown in Fig. 7.
+(FNs) , i.e., wrong detection.                                                    Four examples of feature visualization in both daytime and
+                                                                               nighttime scenes are shown in Fig.8. Compared to the thermal
+4.5. Visual Interpretation                                                     modality features, the visual modality features in daytime scene
+   The correlation matrix α in Eq. (11), or more precisely the                 have a stronger focus on the target region of interest and fewer
+correlation matrix α of the first CFT in Fig. 2, is visualized in              distractions. In contrast, the visual images are underexposed in
+Fig. 7 to help clarify clarify the idea described in section ”Why              the nighttime sense due to the low light, which makes feature
+Transformer?” As previously mentioned, the correlation matrix                  extraction faulty by nature. It is clear from Fig. 8 that the focus
+boldsymbolalpha can be broken into four matrix blocks, two of                  of the thermal modality feature is more accurate than the focus
+which are inter-modality and two of which are intra-modality.                  of the visual modality feature at night.
+It is once more confirmed by the depiction in Fig. 7, where                       The fact that there is almost no difference between the input
+the coordinate range of the RGB intra-modality correlation ma-                 features and the features after adding the CFT features in Fig. 2
+trix block is (0, 0) to (63, 63), and the coordinate range of the              is also an intriguing aspect. The cause of this is that the CFT
+                                                                           6
+Figure 4: Qualitative comparison of multispectral object detection in the FLIR         Figure 6: Qualitative comparison of multispectral object detection in the
+ADAS dataset. First column: color images, second column: thermal images.               VEDAI dataset. The arrangement of the figure is the same as in Fig. 4. Note
+From top row to bottom row: ground truth, detection results of the baseline,           that red inverted triangles indicate FNs, and blue inverted triangles show FPs.
+detection results of our method. Note that the red inverted triangles indicate         Zoom in for more detail.
+FNs. Zoom in for more detail.
+
+                                                                                       features are introduced as a residual[16] (as seen in Fig. 2) to
+                                                                                       enhance the mono-spectral features rather than directly altering
+                                                                                       the visual or thermal features.
+                                                                                          It can be formalized as:
+
+                                                                                                                   H(x) = F (x) + x                             (19)
+
+                                                                                       H(x) forms an identity mapping, i.e., H(x) = x, when the CFT
+                                                                                       module function F (x) equals to 0. Therefore, the output value
+                                                                                       of a ideal CFT feature should be as small as possible. As illus-
+                                                                                       trated in Fig. 9, the value range of the CFT feature visualization
+                                                                                       is (−1.7, −1.2), whereas the value range of the original feature
+                                                                                       visualization is (−45, 100). Clearly, these two value ranges dif-
+                                                                                       fer by an order of magnitude.
+
+                                                                                       4.6. Comparison with State-of-the-art Methods
+                                                                                          On FLIR.1 Tabel 3 compares the results of our approach and
+                                                                                       other methods. It can be observed that our CFT achieves state-
+                                                                                       of-the-art performance on this dataset. Furthermore, it has an
+                                                                                       overwhelming performance improvement, with a minimum dif-
+                                                                                       ference of 5.8% and up to 7.5% on mAP50 between CFT and
+                                                                                       other multimodal networks . Even compared to the latest GAFF
+                                                                                       [8] with ResNet18, our method outperforms 5.8%, 2.6%, and
+                                                                                       2.7% on mAP50, mAP75, and mAP respectively.
+
+Figure 5: Qualitative comparison of multispectral object detection in the
+LLVIP dataset. The arrangement of the figure is the same as in Fig. 4. Note that           1 The latest ranking of this dataset can be checked on Papers with Code
+red inverted triangles indicate FNs. Zoom in for more detail.                          (https://paperswithcode.com/sota/multispectral-object-detection-on-flir?)
+
+                                                                                   7
+                                0    8 16 24 32 40 48 56 64 72 80 88 96 104 112 120
+                            0
+                            8
+                           16                                                                                                      0.03
+                           24
+                           32                                                                                                      0.02
+                           40
+                           48                                                                                                      0.01
+                           56
+                           64                                                                                                      0.00
+                           72
+                           80
+                                                                                                                                     0.01
+                           88
+                           96
+                          104
+                                                                                                                                     0.02
+                          112
+                          120                                                                                                        0.03
+
+ Figure 7: Visualization of the correlation matrix . Since H=W=8 is set in the CFT moudle, the dimension of the correlation matrix is 128 × 128 (2HW × 2HW).
+
+        (a) Day Sence Input          (b) Feature         (c) After adding CFT       (d) Night Sence Input        (e) Feature          (f) After adding CFT
+
+Figure 8: Four examples of multimodal feature visualization. Two examples on the left are daytime scenes, and two examples on the right are nighttime scenes.
+The second column and fifth column, subfigure (b) and (e), show feature maps of visual and thermal modalities, as well as the two-branch input for the first CFT
+module. The third column and last column, subfigure (c) and (f), are the feature maps after adding the CFT module output, that is, FR3 and FT 3 in Fig. 2. Note the
+top one means the visual branch, and the bottom one represents the thermal branch in each example. Zoom in for more detail.
+
+                                                                                8
+           0    8   16 24 32 40 48 56 64 72 80 88 96 104 112 120                             0   8   16 24 32 40 48 56 64 72 80 88 96 104 112 120
+       0                                                                                 0
+                                                                           80
+       8                                                                                 8
+      16                                                                                16
+                                                                                                                                                          1.3
+      24
+                                                                           60           24
+      32                                                                                32
+      40                                                                   40           40                                                                1.4
+      48                                                                                48
+      56                                                                   20           56
+      64                                                                                64                                                                1.5
+      72                                                                                72
+                                                                           0
+      80                                                                                80
+      88                                                                                88
+                                                                               20                                                                         1.6
+      96                                                                                96
+
+                                                                               40
+
+                             (a) Original Feature Visualization                                                 (b) CFT Feature Visualization
+
+                         Figure 9: Comparison of the original feature visualization and the CFT feature visualization. Zoom in for more detail.
+
+               Table 3: Comparison of performances on FILR Dataset                                     Table 4: Comparison of performances on LLVIP Dataset
+ Model                    Data    Backbone mAP50 mAP75 mAP                               Model           Data Backbone mAP50 mAP75 mAP
+                           mono-modality networks                                                        mono-modality networks
+ Faster R-CNN             RGB     ResNet50     64.9 21.1 28.9                            Faster R-CNN RGB ResNet50 91.4          48.0 49.2
+ Faster R-CNN            Thermal ResNet50      74.4 32.5 37.6                            Faster R-CNN Thermal ResNet50 96.1      68.5 61.1
+ SSD                      RGB      VGG16       52.2 15.8 21.8
+                                                                                         SSD             RGB     VGG16      82.6 31.8 39.8
+ SSD                     Thermal VGG16         65.5 22.4 29.6
+                                                                                         SSD            Thermal VGG16       90.2 57.9 53.5
+ YOLOv3                   RGB Darknet53 58.3        19.8 25.7
+ YOLOv3                  Thermal Darknet53 73.6     31.3 36.8                            YOLOv3          RGB Darknet53 85.9      37.9 43.3
+ YOLOv5                   RGB     CSPD53       67.8 25.9 31.8                            YOLOv3         Thermal Darknet53 89.7   53.4 52.8
+ YOLOv5                  Thermal CSPD53        73.9 35.7 39.5                            YOLOv5          RGB CSPD 53 90.8        51.9 50.0
+                           multi-modality networks                                       YOLOv5         Thermal CSPD53      94.6 72.2 61.9
+ Halfway [6]             RGB+T VGG16           71.2  -    -                                              multi-modality networks
+ CFR 3 [6]               RGB+T VGG16           72.4  -    -                              Baseline(Ours) RGB+T CSPD53        95.8 71.4 62.3
+ GAFF [8]                RGB+T ResNet18        72.9 32.9 37.5                            CFT(Ours)      RGB+T     CFB       97.5 72.9 63.6
+ GAFF [8]                RGB+T VGG16           72.7 30.9 37.3
+ Baseline(Ours)          RGB+T CSPD53          73.0 32.0 37.4
+ CFT(Ours)               RGB+T      CFB        78.7 35.5 40.2
+                                                                                        CFT method does better. It provides non-negligible gains for all
+                                                                                        the considered evaluation metrics (mAP50:↑9.3, mAP:↑10.0).
+   On LLVIP.2 Table 4 presents the detection performance of
+CFT and other mono-modality networks (especially YOLOv5                                 5. Conclusion
+which is the foundation of our algorithm), on the LLVIP dataset.
+It indicates that a more accurate detection (mAP50:97.5,                                   In this work, we propose a novel Transformer-based fusion
+mAP75:72.9, mAP:63.6) can be carried out by interacting and                             approach, namely Cross-Modality Fusion Transformer (CFT),
+fusing the complementary features of different modalities based                         to learn long-range dependencies and integrate global con-
+on our CFT module.                                                                      textual information, thereby the representation power of two-
+   On VEDAI. Tabel 5 reports the vehicle detection perfor-                              stream CNNs is enhanced in multispectral object detection.
+mance of our and other methods on the multispectral aerial im-                          More specifically, the CFT modules are densely inserted into
+agery dataset. Again, we can observe that our CFT is more                               the backbone to integrate features, hence the inherent comple-
+accurate than the best mono-modality network YOLO-fine in                               mentarity between different modalities can be fully exploited.
+mAP50 (9.3%). For multi-modality networks, the detection                                Moreover, we show the fusion process of the multi-modality
+performance of our baseline surpasses the previous network                              feature maps by the CFT module from both formula and im-
+(YOLOv3 with mid-level fusion) in the mAP (2.2%), while our                             plementation points of view. The proposed method achieves
+                                                                                        state-of-the-art performances of 78.5, 97.5, and 85.3 mAP50
+   2 Check the ranking website: https://paperswithcode.com/sota/pedestrian-             on FLIR, LLVIP, and VEDAI datasets, respectively. To present
+detection-on-llvip?                                                                     the general effectiveness, the proposed CFT module is com-
+                                                                                    9
+                                                                                        [8] H. Zhang, É. Fromont, S. Lefèvre, B. Avignon, Guided attentive feature
+          Table 5: Comparison of performances on VEDAI Dataset
+                                                                                            fusion for multispectral pedestrian detection, in: Proceedings of the IEEE
+Model              Data        Backbone   mAP50 mAP                                         Winter Conference on Applications of Computer Vision, WACV 2021,
+                                                                                            Waikoloa, HI, USA, January 3-8, 2021, pp. 72–80.
+                  mono-modality networks
+                                                                                        [9] Y. Chen, J. Shi, C. Mertz, S. Kong, D. Ramanan, Multimodal object detec-
+Faster R-CNN       RGB         ResNet50    63.5 39.4                                        tion via bayesian fusion, CoRR abs/2104.02904. arXiv:2104.02904.
+Faster R-CNN Thermal           ResNet50    72.2 42.6                                   [10] M. Sharma, M. Dhanaraj, S. Karnam, D. G. Chachlakis, R. Ptucha, P. P.
+SSD                RGB          VGG16      70.9  -                                          Markopoulos, E. Saber, Yolors: Object detection in multimodal remote
+                                                                                            sensing imagery, IEEE J. Sel. Top. Appl. Earth Observ. Remote Sens. 14
+SSD               Thermal       VGG16      69.8  -                                          (2021) 1497–1508.
+SSSDET [44]        RGB shallow network      -   46.0                                   [11] F. Qingyun, W. Zhaokui, Cross-modality attentive feature fusion for ob-
+YOLO-fine [45] RGB            Darknet53    76.0  -                                          ject detection in multispectral remote sensing imagery, Pattern Recognit.
+YOLO-fine [45] Thermal        Darknet53    75.2  -                                          (2022) 108786.
+                                                                                       [12] F. Team, et al., Free flir thermal dataset for algorithm training.
+YOLOv3             RGB        Darknet53    70.0 42.0                                        URL https://www.flir.com/oem/adas/adas-dataset-form/
+YOLOv3            Thermal     Darknet53    69.3 43.3                                   [13] X. Jia, C. Zhu, M. Li, W. Tang, W. Zhou, Llvip: A visible-infrared paired
+YOLOv5             RGB         CSPD53      74.3 46.2                                        dataset for low-light vision, in: Proceedings of the IEEE/CVF Interna-
+YOLOv5            Thermal      CSPD53      74.0 46.1                                        tional Conference on Computer Vision Workshops, ICCVW 2021, Mon-
+                                                                                            treal, BC, Canada, October 11-17, 2021, pp. 3489–3497.
+                  multi-modality networks                                              [14] S. Razakarivony, F. Jurie, Vehicle detection in aerial imagery : A small
+early fusion [46] RGB+T       Darknet53     -   44.0                                        target detection benchmark, J. Vis. Commun. Image Represent. 34 (2016)
+Mid fusion [46] RGB+T         Darknet53     -   44.6                                        187–203.
+                                                                                       [15] A. Krizhevsky, I. Sutskever, G. E. Hinton, Imagenet classification with
+Baseline(ours) RGB+T           CSPD53      79.7 46.8                                        deep convolutional neural networks, in: Proceedings of the Advances
+CFT(ours)         RGB+T          CFB       85.3 56.0                                        in Neural Information Processing Systems, NeurIPS 2012, Lake Tahoe,
+                                                                                            Nevada, United States, December 3-6, 2012, pp. 1106–1114.
+                                                                                       [16] K. He, X. Zhang, S. Ren, J. Sun, Deep residual learning for image recog-
+                                                                                            nition, in: Proceedings of the IEEE Conference on Computer Vision
+bined with three classical detectors, i.e., YOLOV5, YOLOv3,                                 and Pattern Recognition, CVPR 2016, Las Vegas, NV, USA, June 27-30,
+and Faster R-CNN. The experimental results show that the pro-                               2016, pp. 770–778.
+posed CFT improves the performance of multispectral object                             [17] R. B. Girshick, J. Donahue, T. Darrell, J. Malik, Rich feature hierarchies
+detection with either the one-stage or two-stage detector by a                              for accurate object detection and semantic segmentation, in: Proceedings
+                                                                                            of the IEEE Conference on Computer Vision and Pattern Recognition,
+clear margin. Since our approach is simple yet effective, it may                            CVPR 2014, Columbus, OH, USA, June 23-28, 2014, pp. 580–587.
+be applied to other computer vision fields such as RGB-LiDAR,                          [18] S. Ren, K. He, R. B. Girshick, J. Sun, Faster R-CNN: towards real-time
+RGB-D, stereo image SR tasks, etc.                                                          object detection with region proposal networks, IEEE Trans. Pattern Anal.
+                                                                                            Mach. Intell. 39 (6) (2017) 1137–1149.
+                                                                                       [19] W. Liu, D. Anguelov, D. Erhan, C. Szegedy, S. E. Reed, C. Fu, A. C. Berg,
+                                                                                            SSD: single shot multibox detector, in: Proceedings of the European Con-
+6. Acknowledgement                                                                          ference Computer Vision, ECCV 2016, Amsterdam, The Netherlands,
+                                                                                            October 11-14, 2016, Vol. 9905, pp. 21–37.
+  This work is supported by the National Natural Sci-                                  [20] J. Redmon, S. K. Divvala, R. B. Girshick, A. Farhadi, You only look
+ence Foundation of China under Grant No.U20B2056 and                                        once: Unified, real-time object detection, in: Proceedings of the IEEE
+No.11872034.                                                                                Conference on Computer Vision and Pattern Recognition, CVPR 2016,
+                                                                                            Las Vegas, NV, USA, June 27-30, 2016, pp. 779–788.
+                                                                                       [21] F. Qingyun, Z. Lin, W. Zhaokui, An efficient feature pyramid network
+                                                                                            for object detection in remote sensing imagery, IEEE Access 8 (2020)
+References                                                                                  93058–93068.
+                                                                                       [22] A. Amudhan, A. Sudheer, Lightweight and computationally faster hy-
+ [1] J. Liu, S. Zhang, S. Wang, D. N. Metaxas, Multispectral deep neural net-               permetropic convolutional neural network for small size object detection,
+     works for pedestrian detection, in: Proceedings of the British Machine                 Image and Vision Computing 119 (2022) 104396.
+     Vision Conference, BMVC 2016, York, UK, September 19-22, 2016.                    [23] A. Vaswani, N. Shazeer, N. Parmar, J. Uszkoreit, L. Jones, A. N. Gomez,
+ [2] K. Park, S. Kim, K. Sohn, Unified multi-spectral pedestrian detection                  L. Kaiser, I. Polosukhin, Attention is all you need, in: Proceedings of
+     based on probabilistic fusion networks, Pattern Recognit. 80 (2018) 143–               the Advances in Neural Information Processing Systems, NeurIPS 2017,
+     155.                                                                                   Long Beach, CA, USA, December 4-9, 2017, pp. 5998–6008.
+ [3] C. Li, D. Song, R. Tong, M. Tang, Multispectral pedestrian detection via          [24] L. Ye, M. Rochan, Z. Liu, Y. Wang, Cross-modal self-attention network
+     simultaneous detection and segmentation, in: Proceedings of the British                for referring image segmentation, in: Proceedings of the IEEE Confer-
+     Machine Vision Conference, BMVC 2018, Newcastle, UK, September                         ence on Computer Vision and Pattern Recognition, CVPR 2019, Long
+     3-6, 2018, 2018, p. 225.                                                               Beach, CA, USA, June 16-20, 2019, pp. 10502–10511.
+ [4] C. Li, D. Song, R. Tong, M. Tang, Illumination-aware faster R-CNN                 [25] E. Tzinis, S. Wisdom, A. Jansen, S. Hershey, T. Remez, D. Ellis, J. R.
+     for robust multispectral pedestrian detection, Pattern Recognit. 85 (2019)             Hershey, Into the wild with audioscope: Unsupervised audio-visual sep-
+     161–171.                                                                               aration of on-screen sounds, in: Proceedings of the International Confer-
+ [5] L. Zhang, Z. Liu, S. Zhang, X. Yang, H. Qiao, K. Huang, A. Hussain,                    ence on Learning Representations, ICLR 2021, Virtual Event, Austria,
+     Cross-modality interactive attention network for multispectral pedestrian              May 3-7, 2021.
+     detection, Inf. Fusion 50 (2019) 20–29.                                           [26] J. Li, Y. Yin, H. Chu, Y. Zhou, T. Wang, S. Fidler, H. Li, Learning to
+ [6] H. Zhang, É. Fromont, S. Lefèvre, B. Avignon, Multispectral fusion for               generate diverse dance motions with transformer, CoRR abs/2008.08171.
+     object detection with cyclic fuse-and-refine blocks, in: Proceedings of           [27] R. Li, S. Yang, D. A. Ross, A. Kanazawa, Learn to dance with AIST++:
+     the IEEE International Conference on Image Processing, ICIP 2020, Abu                  music conditioned 3d dance generation, CoRR abs/2101.08779.
+     Dhabi, United Arab Emirates, October 25-28, 2020, pp. 276–280.                    [28] V. Gabeur, C. Sun, K. Alahari, C. Schmid, Multi-modal transformer for
+ [7] L. C. O. Tiong, S. T. Kim, Y. M. Ro, Multimodal facial biometrics recog-               video retrieval, in: Proceedings of the European Conference Computer
+     nition: Dual-stream convolutional neural networks with multi-feature fu-               Vision, ECCV 2020, Glasgow, UK, August 23-28, 2020, Vol. 12349, pp.
+     sion layers, Image and Vision Computing 102 (2020) 103977.
+
+                                                                                  10
+     214–229.
+[29] M. Dzabraev, M. Kalashnikov, S. Komkov, A. Petiushko, MDMMT: mul-
+     tidomain multimodal transformer for video retrieval, in: Proceedings of
+     the IEEE Conference on Computer Vision and Pattern Recognition Work-
+     shops, CVPRW 2021, virtual, June 19-25, 2021, pp. 3354–3363.
+[30] J. Lu, D. Batra, D. Parikh, S. Lee, Vilbert: Pretraining task-agnostic vi-
+     siolinguistic representations for vision-and-language tasks, in: Proceed-
+     ings of the Advances in Neural Information Processing Systems, NeurIPS
+     2019, Vancouver, BC, Canada, December 8-14, 2019,, pp. 13–23.
+[31] C. Sun, A. Myers, C. Vondrick, K. Murphy, C. Schmid, Videobert: A joint
+     model for video and language representation learning, in: Proceedings
+     of the IEEE/CVF International Conference on Computer Vision, ICCV
+     2019, Seoul, Korea (South), October 27 - November 2, 2019, pp. 7463–
+     7472.
+[32] X. Chen, D. Liu, C. Lei, R. Li, Z. Zha, Z. Xiong, Bert4sessrec: Content-
+     based video relevance prediction with bidirectional encoder representa-
+     tions from transformer, in: Proceedings of the ACM International Con-
+     ference on Multimedia, MM 2019, Nice, France, October 21-25, 2019,
+     pp. 2597–2601.
+[33] G. Li, L. Zhu, P. Liu, Y. Yang, Entangled transformer for image caption-
+     ing, in: Proceedings of the IEEE/CVF International Conference on Com-
+     puter Vision, ICCV 2019, Seoul, Korea (South), October 27 - November
+     2, 2019, 2019, pp. 8927–8936.
+[34] V. Iashin, E. Rahtu, Multi-modal dense video captioning, in: Proceedings
+     of the IEEE/CVF Conference on Computer Vision and Pattern Recogni-
+     tion, CVPRW 2020, Seattle, WA, USA, June 14-19, 2020, pp. 4117–4126.
+[35] J. Wagner, V. Fischer, M. Herman, S. Behnke, Multispectral pedestrian
+     detection using deep fusion convolutional neural networks, in: Proceed-
+     ings of the European Symposium on Artificial Neural Networks, ESANN
+     2016, Bruges, Belgium, April 27-29, 2016.
+[36] L. Zhang, X. Zhu, X. Chen, X. Yang, Z. Lei, Z. Liu, Weakly aligned cross-
+     modal learning for multispectral pedestrian detection, in: Proceedings
+     of the IEEE/CVF International Conference on Computer Vision, ICCV
+     2019, Seoul, Korea (South), October 27 - November 2, 2019, pp. 5126–
+     5136.
+[37] Y. Zheng, I. H. Izzat, S. Ziaee, GFD-SSD: gated fusion double SSD for
+     multispectral pedestrian detection, CoRR abs/1903.06999. arXiv:1903.
+     06999.
+[38] D. Hendrycks, K. Gimpel, Gaussian error linear units (gelus), arXiv
+     preprint arXiv:1606.08415.
+[39] N. Ma, X. Zhang, H. Zheng, J. Sun, Shufflenet V2: practical guidelines
+     for efficient CNN architecture design, in: Proceedings of the European
+     Conference Computer Vision, ECCV 2018, Munich, Germany, Septem-
+     ber 8-14, 2018, Vol. 11218, pp. 122–138.
+[40] H. Rezatofighi, N. Tsoi, J. Gwak, A. Sadeghian, I. Reid, S. Savarese,
+     Generalized intersection over union: A metric and a loss for bounding
+     box regression, in: Proceedings of the IEEE/CVF conference on computer
+     vision and pattern recognition, CVPR 2019,Long Beach, CA, USA, June
+     16-20, 2019, pp. 658–666.
+[41] T.-Y. Lin, M. Maire, S. Belongie, J. Hays, P. Perona, D. Ramanan,
+     P. Dollár, C. L. Zitnick, Microsoft coco: Common objects in context, in:
+     Proceedings of the European Conference Computer Vision, ECCV 2014,
+     Zurich, Switzerland, September 6-12, 2014, pp. 740–755.
+[42] A. Bochkovskiy, C. Wang, H. M. Liao, Yolov4: Optimal speed and accu-
+     racy of object detection, CoRR abs/2004.10934.
+[43] J. Redmon, A. Farhadi, Yolov3: An incremental improvement, arXiv
+     preprint arXiv:1804.02767.
+[44] M. Mandal, M. Shah, P. Meena, S. K. Vipparthi, SSSDET: simple short
+     and shallow network for resource efficient vehicle detection in aerial
+     scenes, in: Proceedings of the IEEE International Conference on Im-
+     age Processing, ICIP 2019, Taipei, Taiwan, September 22-25, 2019, pp.
+     3098–3102.
+[45] M. Pham, L. Courtrai, C. Friguet, S. Lefèvre, A. Baussard, Yolo-fine:
+     One-stage detector of small objects under various backgrounds in remote
+     sensing images, Remote Sens. 12 (15) (2020) 2501–2526.
+[46] M. Dhanaraj, M. Sharma, T. Sarkar, S. Karnam, D. G. Chachlakis,
+     R. Ptucha, P. P. Markopoulos, E. Saber, Vehicle detection from multi-
+     modal aerial imagery using YOLOv3 with mid-level fusion, in: Proceed-
+     ings of the SPIE 11395, Big Data II: Learning, Analytics, and Applica-
+     tions, 2020, pp. 22 – 32.
+
+                                                                                  11

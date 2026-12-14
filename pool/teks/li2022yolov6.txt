@@ -1,0 +1,1032 @@
+YOLOv6: A Single-Stage Object Detection Framework for Industrial
+                                                                                     Applications
+
+                                                            Chuyi Li∗ Lulu Li∗ Hongliang Jiang∗ Kaiheng Weng∗ Yifei Geng∗ Liang Li∗
+                                                           Zaidan Ke∗ Qingyuan Li∗ Meng Cheng∗ Weiqiang Nie∗ Yiduo Li∗ Bo Zhang∗
+                                                       Yufei Liang Linyuan Zhou Xiaoming Xu† Xiangxiang Chu Xiaoming Wei Xiaolin Wei
+                                                                                           Meituan Inc.
+arXiv:2209.02976v1 [cs.CV] 7 Sep 2022
+
+                                                            {lichuyi, lilulu05, jianghongliang02, wengkaiheng, gengyifei,liliang58, kezaidan,
+                                                           liqingyuan02, chengmeng05, nieweiqiang, liyiduo, zhangbo97, liangyufei, zhoulinyuan,
+                                                                      xuxiaoming04, chuxiangxiang, weixiaoming, weixiaolin02}@meituan.com
+
+                                                      55                                            YOLOv6-L
+                                                                                                                                 55
+                                                                                                                                       YOLOv6-L
+                                                      50 Quantized-                YOLOv6-M                                      50        YOLOv6-M
+                                                         YOLOv6-S
+                                                                                                                                                               Quantized-
+                                                      45            YOLOv6-S                                                     45                   YOLOv6-S YOLOv6-S
+                                        COCO AP (%)
+
+                                                                                                                   COCO AP (%)
+                                                                  YOLOv6-T                                                                                  YOLOv6-T
+                                                      40                                                                         40
+                                                             YOLOv6-N                                                                                                       YOLOv6-N
+                                                      35                                          YOLOv6                         35       YOLOv6
+                                                                                                  YOLOv5                                  YOLOv5
+                                                                                                  YOLOv7                                  YOLOv7
+                                                      30                                          YOLOX                          30       YOLOX
+                                                                                                  PP-YOLOE                                PP-YOLOE
+                                                      25                                                                         25
+                                                            0         2        4       6        8       10                              200      400     600    800 1000 1200
+                                                                Tesla T4 TensorRT FP16 Latency (ms), BS=1                             Tesla T4 TensorRT FP16 Throughput (FPS), BS=32
+                                         Figure 1: Comparison of state-of-the-art efficient object detectors. Both latency and throughput (at a batch size of 32) are
+                                         given for a handy reference. All models are test with TensorRT 7 except that the quantized model is with TensorRT 8.
+
+                                                                                                                      ready networks at various scales to accommodate diversi-
+                                                                                Abstract                              fied use cases. With the generous permission of YOLO au-
+                                                                                                                      thors, we name it YOLOv6. We also express our warm wel-
+                                             For years, YOLO series have been de facto industry-level                 come to users and contributors for further enhancement.
+                                         standard for efficient object detection. The YOLO com-                       For a glimpse of performance, our YOLOv6-N hits 35.9%
+                                         munity has prospered overwhelmingly to enrich its use in                     AP on COCO dataset at a throughput of 1234 FPS on an
+                                         a multitude of hardware platforms and abundant scenar-                       NVIDIA Tesla T4 GPU. YOLOv6-S strikes 43.5% AP at 495
+                                         ios. In this technical report, we strive to push its lim-                    FPS, outperforming other mainstream detectors at the same
+                                         its to the next level, stepping forward with an unwavering                   scale (YOLOv5-S, YOLOX-S and PPYOLOE-S). Our quan-
+                                         mindset for industry application. Considering the diverse                    tized version of YOLOv6-S even brings a new state-of-the-
+                                         requirements for speed and accuracy in the real environ-                     art 43.3% AP at 869 FPS. Furthermore, YOLOv6-M/L also
+                                         ment, we extensively examine the up-to-date object detec-                    achieves better accuracy performance (i.e., 49.5%/52.3%)
+                                         tion advancements either from industry or academy. Specif-                   than other detectors with the similar inference speed. We
+                                         ically, we heavily assimilate ideas from recent network de-                  carefully conducted experiments to validate the effective-
+                                         sign, training strategies, testing techniques, quantization                  ness of each component. Our code is made available
+                                         and optimization methods. On top of this, we integrate                       at https://github.com/meituan/YOLOv6.
+                                         our thoughts and practice to build a suite of deployment-
+
+                                                      * Equal contributions.
+                                                      † Corresponding author.
+
+                                                                                                               1
+1. Introduction                                                        • We refashion a line of networks of different sizes tai-
+                                                                         lored for industrial applications in diverse scenarios.
+    YOLO series have been the most popular detection                     The architectures at different scales vary to achieve the
+frameworks in industrial applications, for its excellent bal-            best speed and accuracy trade-off, where small models
+ance between speed and accuracy. Pioneering works of                     feature a plain single-path backbone and large models
+YOLO series are YOLOv1-3 [32–34], which blaze a new                      are built on efficient multi-branch blocks.
+trail of one-stage detectors along with the later substan-
+tial improvements. YOLOv4 [1] reorganized the detection                • We imbue YOLOv6 with a self-distillation strategy,
+framework into several separate parts (backbone, neck and                performed both on the classification task and the re-
+head), and verified bag-of-freebies and bag-of-specials at               gression task. Meanwhile, we dynamically adjust the
+the time to design a framework suitable for training on a                knowledge from the teacher and labels to help the stu-
+single GPU. At present, YOLOv5 [10], YOLOX [7], PPY-                     dent model learn knowledge more efficiently during all
+OLOE [44] and YOLOv7 [42] are all the competing candi-                   training phases.
+dates for efficient detectors to deploy. Models at different
+                                                                       • We broadly verify the advanced detection techniques
+sizes are commonly obtained through scaling techniques.
+                                                                         for label assignment, loss function and data augmen-
+    In this report, we empirically observed several impor-               tation techniques and adopt them selectively to further
+tant factors that motivate us to refurnish the YOLO frame-               boost the performance.
+work: (1) Reparameterization from RepVGG [3] is a supe-
+rior technique that is not yet well exploited in detection. We         • We reform the quantization scheme for detection with
+also notice that simple model scaling for RepVGG blocks                  the help of RepOptimizer [2] and channel-wise distil-
+becomes impractical, for which we consider that the elegant              lation [36], which leads to an ever-fast and accurate
+consistency of the network design between small and large                detector with 43.3% COCO AP and a throughput of
+networks is unnecessary. The plain single-path architecture              869 FPS at a batch size of 32.
+is a better choice for small networks, but for larger models,
+the exponential growth of the parameters and the compu-              2. Method
+tation cost of the single-path architecture makes it infeasi-
+                                                                        The renovated design of YOLOv6 consists of the fol-
+ble; (2) Quantization of reparameterization-based detectors
+                                                                     lowing components, network design, label assignment, loss
+also requires meticulous treatment, otherwise it would be
+                                                                     function, data augmentation, industry-handy improvements,
+intractable to deal with performance degradation due to its
+                                                                     and quantization and deployment:
+heterogeneous configuration during training and inference.
+(3) Previous works [7, 10, 42, 44] tend to pay less attention          • Network Design: Backbone: Compared with other
+to deployment, whose latencies are commonly compared                     mainstream architectures, we find that RepVGG [3]
+on high-cost machines like V100. There is a hardware gap                 backbones are equipped with more feature represen-
+when it comes to real serving environment. Typically, low-               tation power in small networks at a similar inference
+power GPUs like Tesla T4 are less costly and provide rather              speed, whereas it can hardly be scaled to obtain larger
+good inference performance. (4) Advanced domain-specific                 models due to the explosive growth of the parame-
+strategies like label assignment and loss function design                ters and computational costs. In this regard, we take
+need further verifications considering the architectural vari-           RepBlock [3] as the building block of our small net-
+ance; (5) For deployment, we can tolerate the adjustments                works. For large models, we revise a more efficient
+of the training strategy that improve the accuracy perfor-               CSP [43] block, named CSPStackRep Block. Neck:
+mance but not increase inference costs, such as knowledge                The neck of YOLOv6 adopts PAN topology [24] fol-
+distillation.                                                            lowing YOLOv4 and YOLOv5. We enhance the neck
+   With the aforementioned observations in mind, we bring                with RepBlocks or CSPStackRep Blocks to have Rep-
+the birth of YOLOv6, which accomplishes so far the best                  PAN. Head: We simplify the decoupled head to make
+trade-off in terms of accuracy and speed. We show the                    it more efficient, called Efficient Decoupled Head.
+comparison of YOLOv6 with other peers at a similar scale
+in Fig. 1. To boost inference speed without much perfor-               • Label Assignment: We evaluate the recent progress
+mance degradation, we examined the cutting-edge quanti-                  of label assignment strategies [5, 7, 18, 48, 51] on
+zation methods, including post-training quantization (PTQ)               YOLOv6 through numerous experiments, and the re-
+and quantization-aware training (QAT), and accommodate                   sults indicate that TAL [5] is more effective and
+them in YOLOv6 to achieve the goal of deployment-ready                   training-friendly.
+networks.                                                              • Loss Function: The loss functions of the mainstream
+   We summarize the main aspects of YOLOv6 as follows:                   anchor-free object detectors contain classification loss,
+
+                                                                 2
+                                          Rep-PAN             U : Up-sample   C     : Concatenation over channel dimension
+                                                                                                                                              cls.
+                                                                                                                                Efficient
+                                                                                C       RepBlock
+                                                                                                                             decoupled head   reg.
+                                              U        Conv                               Conv
+                                                                                                                                              cls.
+         EfficientRep                                                                                                           Efficient
+Input                                     C       RepBlock                      C       RepBlock
+          Backbone                                                                                                           decoupled head   reg.
+                                                                                          Conv
+                                              U        Conv
+                                                                                                                                              cls.
+                                                                                                                                Efficient
+                                          C       RepBlock
+                                                                                                                             decoupled head
+                                                                                                                                              reg.
+
+    Figure 2: The YOLOv6 framework (N and S are shown). Note for M/L, RepBlocks is replaced with CSPStackRep.
+
+     box regression loss and object loss. For each loss, we             consists of several convolutional layers, and it predicts fi-
+     systematically experiment it with all available tech-              nal detection results according to multi-level features as-
+     niques and finally select VariFocal Loss [50] as our               sembled by the neck. It can be categorized as anchor-
+     classification loss and SIoU [8]/GIoU [35] Loss as our             based and anchor-free, or rather parameter-coupled head
+     regression loss.                                                   and parameter-decoupled head from the structure’s per-
+                                                                        spective.
+  • Industry-handy improvements: We introduce addi-                         In YOLOv6, based on the principle of hardware-
+    tional common practice and tricks to improve the per-               friendly network design [3], we propose two scaled re-
+    formance including self-distillation and more train-                parameterizable backbones and necks to accommodate
+    ing epochs. For self-distillation, both classification              models at different sizes, as well as an efficient decoupled
+    and box regression are respectively supervised by the               head with the hybrid-channel strategy. The overall architec-
+    teacher model. The distillation of box regression is                ture of YOLOv6 is shown in Fig. 2.
+    made possible thanks to DFL [20]. In addition, the
+    proportion of information from the soft and hard labels
+    is dynamically declined via cosine decay, which helps               2.1.1       Backbone
+    the student selectively acquire knowledge at different
+    phases during the training process. In addition, we en-             As mentioned above, the design of the backbone network
+    counter the problem of the impaired performance with-               has a great impact on the effectiveness and efficiency of the
+    out adding extra gray borders at evaluation, for which              detection model. Previously, it has been shown that multi-
+    we provide some remedies.                                           branch networks [13, 14, 38, 39] can often achieve better
+                                                                        classification performance than single-path ones [15, 37],
+  • Quantization and deployment: To cure the perfor-                    but often it comes with the reduction of the parallelism and
+    mance degradation in quantizing reparameterization-                 results in an increase of inference latency. On the contrary,
+    based models, we train YOLOv6 with RepOpti-                         plain single-path networks like VGG [37] take the advan-
+    mizer [2] to obtain PTQ-friendly weights. We fur-                   tages of high parallelism and less memory footprint, lead-
+    ther adopt QAT with channel-wise distillation [36] and              ing to higher inference efficiency. Lately in RepVGG [3],
+    graph optimization to pursue extreme performance.                   a structural re-parameterization method is proposed to de-
+    Our quantized YOLOv6-S hits a new state of the art                  couple the training-time multi-branch topology with an
+    with 42.3% AP and a throughput of 869 FPS (batch                    inference-time plain architecture to achieve a better speed-
+    size=32).                                                           accuracy trade-off.
+                                                                           Inspired by the above works, we design an efficient
+2.1. Network Design
+                                                                        re-parameterizable backbone denoted as EfficientRep. For
+   A one-stage object detector is generally composed of the             small models, the main component of the backbone is Rep-
+following parts: a backbone, a neck and a head. The back-               Block during the training phase, as shown in Fig. 3 (a). And
+bone mainly determines the feature representation ability,              each RepBlock is converted to stacks of 3 × 3 convolu-
+meanwhile, its design has a critical influence on the infer-            tional layers (denoted as RepConv) with ReLU activation
+ence efficiency since it carries a large portion of computa-            functions during the inference phase, as shown in Fig. 3 (b).
+tion cost. The neck is used to aggregate the low-level phys-            Typically a 3×3 convolution is highly optimized on main-
+ical features with high-level semantic features, and then               stream GPUs and CPUs and it enjoys higher computational
+build up pyramid feature maps at all levels. The head                   density. Consequently, EfficientRep Backbone sufficiently
+
+                                                                    3
+utilizes the computing power of the hardware, resulting in                                     counterparts in FCOS [41] and YOLOX [7] decouple the
+a significant decrease in inference latency while enhancing                                    two branches, and additional two 3×3 convolutional layers
+the representation ability in the meantime.                                                    are introduced in each branch to boost the performance.
+    However, we notice that with the model capacity further                                       In YOLOv6, we adopt a hybrid-channel strategy to build
+expanded, the computation cost and the number of param-                                        a more efficient decoupled head. Specifically, we reduce
+eters in the single-path plain network grow exponentially.                                     the number of the middle 3×3 convolutional layers to only
+To achieve a better trade-off between the computation bur-                                     one. The width of the head is jointly scaled by the width
+den and accuracy, we revise a CSPStackRep Block to build                                       multiplier for the backbone and the neck. These modifica-
+the backbone of medium and large networks. As shown                                            tions further reduce computation costs to achieve a lower
+in Fig. 3 (c), CSPStackRep Block is composed of three 1×1                                      inference latency.
+convolution layers and a stack of sub-blocks consisting of
+two RepVGG blocks [3] or RepConv (at training or infer-
+                                                                                               Anchor-free Anchor-free detectors stand out because of
+ence respectively) with a residual connection. Besides, a
+                                                                                               their better generalization ability and simplicity in decod-
+cross stage partial (CSP) connection is adopted to boost
+                                                                                               ing prediction results. The time cost of its post-processing
+performance without excessive computation cost. Com-
+                                                                                               is substantially reduced. There are two types of anchor-
+pared with CSPRepResStage [45], it comes with a more
+                                                                                               free detectors: anchor point-based [7, 41] and keypoint-
+succinct outlook and considers the balance between accu-
+                                                                                               based [16, 46, 53]. In YOLOv6, we adopt the anchor point-
+racy and speed.
+                                                                                               based paradigm, whose box regression branch actually pre-
+                                                                                               dicts the distance from the anchor point to the four sides of
+     + : Element-wise add   C    : Concatenation over channel dimension
+                                                                           𝟏×𝟏
+                                                                                               the bounding boxes.
+                                                                           Conv
+
+        𝟏×𝟏
+        Conv
+                 𝟑×𝟑                                                      RepConv
+                                                                           ReLU
+                                                                                               2.2. Label Assignment
+                 Conv                            RepConv         𝑁
+                                BN                                                  𝟏×𝟏
+𝑁×      BN        BN                       𝑁×                      ×      RepConv
+                                                                 2         ReLU
+                                                                                    Conv
+                                                                                                  Label assignment is responsible for assigning labels to
+         +            RepVGG block                                          +
+        ReLU                                      ReLU
+                                                                                               predefined anchors during the training stage. Previous work
+                                                                            C
+                                                                           𝟏×𝟏                 has proposed various label assignment strategies ranging
+                                                                           Conv
+                                                                                               from simple IoU-based strategy and inside ground-truth
+                (a)                              (b)                        (c)                method [41] to other more complex schemes [5, 7, 18, 48,
+                                                                                               51].
+Figure 3: (a) RepBlock is composed of a stack of RepVGG
+blocks with ReLU activations at training. (b) During infer-
+ence time, RepVGG block is converted to RepConv. (c)                                           SimOTA OTA [6] considers the label assignment in ob-
+CSPStackRep Block comprises three 1×1 convolutional                                            ject detection as an optimal transmission problem. It defines
+layers and a stack of sub-blocks of double RepConvs fol-                                       positive/negative training samples for each ground-truth ob-
+lowing the ReLU activations with a residual connection.                                        ject from a global perspective. SimOTA [7] is a simpli-
+                                                                                               fied version of OTA [6], which reduces additional hyper-
+                                                                                               parameters and maintains the performance. SimOTA was
+                                                                                               utilized as the label assignment method in the early version
+2.1.2        Neck                                                                              of YOLOv6. However, in practice, we find that introducing
+                                                                                               SimOTA will slow down the training process. And it is not
+In practice, the feature integration at multiple scales has
+                                                                                               rare to fall into unstable training. Therefore, we desire a
+been proved to be a critical and effective part of object de-
+                                                                                               replacement for SimOTA.
+tection [9, 21, 24, 40]. We adopt the modified PAN topol-
+ogy [24] from YOLOv4 [1] and YOLOv5 [10] as the base
+of our detection neck. In addition, we replace the CSP-                                        Task alignment learning Task Alignment Learning
+Block used in YOLOv5 with RepBlock (for small models)                                          (TAL) was first proposed in TOOD [5], in which a unified
+or CSPStackRep Block (for large models) and adjust the                                         metric of classification score and predicted box quality is
+width and depth accordingly. The neck of YOLOv6 is de-                                         designed. The IoU is replaced by this metric to assign object
+noted as Rep-PAN.                                                                              labels. To a certain extent, the problem of the misalignment
+                                                                                               of tasks (classification and box regression) is alleviated.
+2.1.3        Head                                                                                 The other main contribution of TOOD is about the task-
+                                                                                               aligned head (T-head). T-head stacks convolutional layers to
+Efficient decoupled head The detection head of                                                 build interactive features, on top of which the Task-Aligned
+YOLOv5 is a coupled head with parameters shared be-                                            Predictor (TAP) is used. PP-YOLOE [45] improved T-
+tween the classification and localization branches, while its                                  head by replacing the layer attention in T-head with the
+
+                                                                                           4
+lightweight ESE attention, forming ET-head. However, we               to be effective because of its consistency with the eval-
+find that the ET-head will deteriorate the inference speed in         uation metric. There are many variants of IoU, such as
+our models and it comes with no accuracy gain. Therefore,             GIoU [35], DIoU [52], CIoU [52], α-IoU [11] and SIoU [8],
+we retain the design of our Efficient decoupled head.                 etc, forming relevant loss functions. We experiment with
+    Furthermore, we observed that TAL could bring more                GIoU, CIoU and SIoU in this work. And SIoU is applied to
+performance improvement than SimOTA and stabilize the                 YOLOv6-N and YOLOv6-T, while others use GIoU.
+training. Therefore, we adopt TAL as our default label as-
+signment strategy in YOLOv6.                                          Probability Loss Distribution Focal Loss (DFL) [20]
+                                                                      simplifies the underlying continuous distribution of box lo-
+2.3. Loss Functions                                                   cations as a discretized probability distribution. It considers
+    Object detection contains two sub-tasks: classification           ambiguity and uncertainty in data without introducing any
+and localization, corresponding to two loss functions: clas-          other strong priors, which is helpful to improve the box lo-
+sification loss and box regression loss. For each sub-task,           calization accuracy especially when the boundaries of the
+there are various loss functions presented in recent years.           ground-truth boxes are blurred. Upon DFL, DFLv2 [19]
+In this section, we will introduce these loss functions and           develops a lightweight sub-network to leverage the close
+describe how we select the best ones for YOLOv6.                      correlation between distribution statistics and the real lo-
+                                                                      calization quality, which further boosts the detection per-
+                                                                      formance. However, DFL usually outputs 17× more re-
+2.3.1   Classification Loss                                           gression values than general box regression, leading to a
+                                                                      substantial overhead. The extra computation cost signifi-
+Improving the performance of the classifier is a crucial part
+                                                                      cantly hinders the training of small models. Whilst DFLv2
+of optimizing detectors. Focal Loss [22] modified the tra-
+                                                                      further increases the computation burden because of the ex-
+ditional cross-entropy loss to solve the problems of class
+                                                                      tra sub-network. In our experiments, DFLv2 brings similar
+imbalance either between positive and negative examples,
+                                                                      performance gain to DFL on our models. Consequently, we
+or hard and easy samples. To tackle the inconsistent usage
+                                                                      only adopt DFL in YOLOv6-M/L. Experimental details can
+of the quality estimation and classification between train-
+                                                                      be found in Section 3.3.3.
+ing and inference, Quality Focal Loss (QFL) [20] further
+extended Focal Loss with a joint representation of the clas-
+sification score and the localization quality for the supervi-        2.3.3   Object Loss
+sion in classification. Whereas VariFocal Loss (VFL) [50]             Object loss was first proposed in FCOS [41] to reduce
+is rooted from Focal Loss [22], but it treats the positive and        the score of low-quality bounding boxes so that they can
+negative samples asymmetrically. By considering positive              be filtered out in post-processing. It was also used in
+and negative samples at different degrees of importance, it           YOLOX [7] to accelerate convergence and improve net-
+balances learning signals from both samples. Poly Loss [17]           work accuracy. As an anchor-free framework like FCOS
+decomposes the commonly used classification loss into a               and YOLOX, we have tried object loss into YOLOv6. Un-
+series of weighted polynomial bases. It tunes polynomial              fortunately, it doesn’t bring many positive effects. Details
+coefficients on different tasks and datasets, which is proved         are given in Section 3.
+better than Cross-entropy Loss and Focal Loss through ex-
+periments.                                                            2.4. Industry-handy improvements
+    We assess all these advanced classification losses on               The following tricks come ready to use in real practice.
+YOLOv6 to finally adopt VFL [50].                                     They are not intended for a fair comparison but steadily pro-
+                                                                      duce performance gain without much tedious effort.
+2.3.2   Box Regression Loss
+                                                                      2.4.1   More training epochs
+Box regression loss provides significant learning signals lo-
+calizing bounding boxes precisely. L1 loss is the original            Empirical results have shown that detectors have a progress-
+box regression loss in early works. Progressively, a vari-            ing performance with more training time. We extended the
+ety of well-designed box regression losses have sprung up,            training duration from 300 epochs to 400 epochs to reach a
+such as IoU-series loss [8, 11, 35, 47, 52, 52] and probability       better convergence.
+loss [20].
+                                                                      2.4.2   Self-distillation
+IoU-series Loss IoU loss [47] regresses the four bounds               To further improve the model accuracy while not introduc-
+of a predicted box as a whole unit. It has been proved                ing much additional computation cost, we apply the clas-
+
+                                                                  5
+sical knowledge distillation technique minimizing the KL-            2.5. Quantization and Deployment
+divergence between the prediction of the teacher and the
+                                                                         For industrial deployment, it has been common practice
+student. We limit the teacher to be the student itself but
+                                                                     to adopt quantization to further speed up runtime without
+pretrained, hence we call it self-distillation. Note that the
+                                                                     much performance compromise. Post-training quantization
+KL-divergence is generally utilized to measure the differ-
+                                                                     (PTQ) directly quantizes the model with only a small cal-
+ence between data distributions. However, there are two
+                                                                     ibration set. Whereas quantization-aware training (QAT)
+sub-tasks in object detection, in which only the classifica-
+                                                                     further improves the performance with the access to the
+tion task can directly utilize knowledge distillation based on
+                                                                     training set, which is typically used jointly with distilla-
+KL-divergence. Thanks to DFL loss [20], we can perform it
+                                                                     tion. However, due to the heavy use of re-parameterization
+on box regression as well. The knowledge distillation loss
+                                                                     blocks in YOLOv6, previous PTQ techniques fail to pro-
+can then be formulated as:
+                                                                     duce high performance, while it is hard to incorporate QAT
+                                 reg                                 when it comes to matching fake quantizers during training
+        LKD = KL(pcls  cls            reg
+                  t ||ps ) + KL(pt ||ps ),                (1)
+                                                                     and inference. We here demonstrate the pitfalls and our
+                                                                     cures during deployment.
+where pcls      cls
+        t and ps are class prediction of the teacher model
+and the student model respectively, and accordingly preg
+                                                       t
+and preg  are box regression predictions. The overall loss           2.5.1   Reparameterizing Optimizer
+      s
+function is now formulated as:                                       RepOptimizer [2] proposes gradient re-parameterization at
+                                                                     each optimization step. This technique also well solves
+                  Ltotal = Ldet + αLKD ,                  (2)        the quantization problem of reparameterization-based mod-
+                                                                     els. We hence reconstruct the re-parameterization blocks
+where Ldet is the detection loss computed with predictions           of YOLOv6 in this fashion and train it with RepOptimizer
+and labels. The hyperparameter α is introduced to balance            to obtain PTQ-friendly weights. The distribution of feature
+two losses. In the early stage of training, the soft labels          map is largely narrowed (e.g. Fig. 4, more in B.1), which
+from the teacher are easier to learn. As the training contin-        greatly benefits the quantization process, see Sec 3.5.1 for
+ues, the performance of the student will match the teacher           results.
+so that the hard labels will help students more. Upon this,
+we apply cosine weight decay to α to dynamically adjust
+the information from hard labels and soft ones from the
+teacher. We conducted detailed experiments to verify the
+effect of self-distillation on YOLOv6, which will be dis-
+cussed in Section 3.
+
+2.4.3   Gray border of images
+
+We notice that a half-stride gray border is put around each
+image when evaluating the model performance in the imple-
+mentations of YOLOv5 [10] and YOLOv7 [42]. Although
+no useful information is added, it helps in detecting the ob-
+jects near the edge of the image. This trick also applies in         Figure 4: Improved activation distribution of YOLOv6-S
+YOLOv6.                                                              trained with RepOptimizer.
+   However, the extra gray pixels evidently reduce the in-
+ference speed. Without the gray border, the performance
+of YOLOv6 deteriorates, which is also the case in [10, 42].
+                                                                     2.5.2   Sensitivity Analysis
+We postulate that the problem is related to the gray bor-
+ders padding in Mosaic augmentation [1, 10]. Experiments             We further improve the PTQ performance by partially con-
+on turning mosaic augmentations off during last epochs [7]           verting quantization-sensitive operations into float compu-
+(aka. fade strategy) are conducted for verification. In this         tation. To obtain the sensitivity distribution, several metrics
+regard, we change the area of gray border and resize the             are commonly used, mean-square error (MSE), signal-noise
+image with gray borders directly to the target image size.           ratio (SNR) and cosine similarity. Typically for compari-
+Combining these two strategies, our models can maintain              son, one can pick the output feature map (after the activa-
+or even boost the performance without the degradation of             tion of a certain layer) to calculate these metrics with and
+inference speed.                                                     without quantization. As an alternative, it is also viable to
+
+                                                                 6
+compute validation AP by switching quantization on and off                          performance measured with other TensorRT versions or on
+for the certain layer [29].                                                         other devices is demonstrated in Appendix A.
+    We compute all these metrics on the YOLOv6-S model
+trained with RepOptimizer and pick the top-6 sensitive lay-                         3.2. Comparisons
+ers to run in float. The full chart of sensitivity analysis can
+                                                                                       Considering that the goal of this work is to build net-
+be found in B.2.
+                                                                                    works for industrial applications, we primarily focus on the
+                                                                                    speed performance of all models after deployment, includ-
+2.5.3    Quantization-aware Training with Channel-wise                              ing throughput (FPS at a batch size of 1 or 32) and the GPU
+         Distillation                                                               latency, rather than FLOPs or the number of parameters. We
+In case PTQ is insufficient, we propose to involve                                  compare YOLOv6 with other state-of-the-art detectors of
+quantization-aware training (QAT) to boost quantization                             YOLO series, including YOLOv5 [10], YOLOX [7], PPY-
+performance. To resolve the problem of the inconsistency of                         OLOE [45] and YOLOv7 [42]. Note that we test the speed
+fake quantizers during training and inference, it is necessary                      performance of all official models with FP16-precision on
+to build QAT upon the RepOptimizer. Besides, channel-                               the same Tesla T4 GPU with TensorRT [28]. The perfor-
+wise distillation [36] (later as CW Distill) is adapted within                      mance of YOLOv7-Tiny is re-evaluated according to their
+the YOLOv6 framework, shown in Fig. 5. This is also                                 open-sourced code and weights at the input size of 416
+a self-distillation approach where the teacher network is                           and 640. Results are shown in Table 1 and Fig. 1. Com-
+the student itself in FP32-precision. See experiments in                            pared with YOLOv5-N/YOLOv7-Tiny (input size=416),
+Sec 3.5.1.                                                                          our YOLOv6-N has significantly advanced by 7.9%/2.6%
+                                                                                    respectively. It also comes with the best speed performance
+             Teacher (Float32)
+                                                                                    in terms of both throughput and latency. Compared with
+                                                                                    YOLOX-S/PPYOLOE-S, YOLOv6-S can improve AP by
+                                                                                    3.0%/0.4% with higher speed. We compare YOLOv5-S
+              Backbone           Neck                                    Head
+                                                                                    and YOLOv7-Tiny (input size=640) with YOLOv6-T, our
+                                                                                    method is 2.9% more accurate and 73/25 FPS faster with
+                                                                                    a batch size of 1. YOLOv6-M outperforms YOLOv5-M
+     Image                              Channel-wise distillation loss
+             Student (INT8)
+                                                                                    by 4.2% higher AP with a similar speed, and it achieves
+                                                                                    2.7%/0.6% higher AP than YOLOX-M/PPYOLOE-M at a
+                                                                                    higher speed. Besides, it is more accurate and faster than
+              Backbone           Neck                                    Head
+                                                                                    YOLOv5-L. YOLOv6-L is 2.8%/1.1% more accurate than
+                                                                                    YOLOX-L/PPYOLOE-L under the same latency constraint.
+                                                                                    We additionally provide a faster version of YOLOv6-L by
+                                                                                    replacing SiLU with ReLU (denoted as YOLOv6-L-ReLU).
+Figure 5: Schematic of YOLOv6 channel-wise distillation                             It achieves 51.7% AP with a latency of 8.8 ms, outper-
+in QAT.                                                                             forming YOLOX-L/PPYOLOE-L/YOLOv7 in both accu-
+                                                                                    racy and speed.
+
+3. Experiments                                                                      3.3. Ablation Study
+3.1. Implementation Details                                                         3.3.1   Network
+
+    We use the same optimizer and the learning schedule as                          Backbone and neck We explore the influence of single-
+YOLOv5 [10], i.e. stochastic gradient descent (SGD) with                            path structure and multi-branch structure on backbones and
+momentum and cosine decay on learning rate. Warm-up,                                necks, as well as the channel coefficient (denoted as CC)
+grouped weight decay strategy and the exponential mov-                              of CSPStackRep Block. All models described in this part
+ing average (EMA) are also utilized. We adopt two strong                            adopt TAL as the label assignment strategy, VFL as the clas-
+data augmentations (Mosaic [1,10] and Mixup [49]) follow-                           sification loss, and GIoU with DFL as the regression loss.
+ing [1,7,10]. A complete list of hyperparameter settings can                        Results are shown in Table 2. We find that the optimal net-
+be found in our released code. We train our models on the                           work structure for models at different sizes should come up
+COCO 2017 [23] training set, and the accuracy is evalu-                             with different solutions.
+ated on the COCO 2017 validation set. All our models are                                For YOLOv6-N, the single-path structure outperforms
+trained on 8 NVIDIA A100 GPUs, and the speed perfor-                                the multi-branch structure in terms of both accuracy and
+mance is measured on an NVIDIA Tesla T4 GPU with Ten-                               speed. Although the single-path structure has more FLOPs
+sorRT version 7.2 unless otherwise stated. And the speed                            and parameters than the multi-branch structure, it could
+
+                                                                                7
+               Method                Input Size    APval     APval
+                                                               50      FPS      FPS        Latency        Params     FLOPs
+                                                                       (bs=1)    (bs=32)     (bs=1)
+
+               YOLOv5-N [10]            640        28.0%     45.7%     602       735        1.7 ms         1.9 M      4.5 G
+               YOLOv5-S [10]            640        37.4%     56.8%     376       444        2.7 ms         7.2 M      16.5 G
+               YOLOv5-M [10]            640        45.4%     64.1%     182       209        5.5 ms        21.2 M      49.0 G
+               YOLOv5-L [10]            640        49.0%     67.3%     113       126        8.8 ms        46.5 M     109.1 G
+               YOLOX-Tiny [7]           416        32.8%    50.3%∗     717      1143       1.4 ms          5.1 M      6.5 G
+               YOLOX-S [7]              640        40.5%    59.3%∗     333       396       3.0 ms          9.0 M      26.8 G
+               YOLOX-M [7]              640        46.9%    65.6%∗     155       179       6.4 ms         25.3 M      73.8 G
+               YOLOX-L [7]              640        49.7%    68.0%∗     94        103       10.6 ms        54.2 M     155.6 G
+               PPYOLOE-S [45]           640        43.1%     59.6%     327       419       3.1 ms          7.9 M      17.4 G
+               PPYOLOE-M [45]           640        49.0%     65.9%     152       189       6.6 ms         23.4 M      49.9 G
+               PPYOLOE-L [45]           640        51.4%     68.6%     101       127       10.1 ms        52.2 M     110.1 G
+               YOLOv7-Tiny [42]         416       33.3%∗    49.9%∗     787      1196        1.3 ms         6.2 M      5.8 G
+               YOLOv7-Tiny [42]         640       37.4%∗    55.2%∗     424       519        2.4 ms         6.2 M     13.7 G∗
+               YOLOv7 [42]              640       51.2%     69.7%      110       122        9.0 ms        36.9 M     104.7 G
+               YOLOv6-N                 640        35.9%     51.2%     802      1234       1.2 ms          4.3 M      11.1 G
+               YOLOv6-T                 640        40.3%     56.6%     449       659       2.2 ms         15.0 M      36.7 G
+               YOLOv6-S                 640        43.5%     60.4%     358       495       2.8 ms         17.2 M      44.2 G
+               YOLOv6-M‡                640        49.5%     66.8%     179       233       5.6 ms         34.3 M      82.2 G
+               YOLOv6-L-ReLU‡           640        51.7%     69.2%     113       149       8.8 ms         58.5 M     144.0 G
+               YOLOv6-L‡                640        52.5%     70.0%     98        121       10.2 ms        58.5 M     144.0 G
+
+Table 1: Comparisons with other YOLO-series detectors on COCO 2017 val. FPS and latency are measured in FP16-precision
+on a Tesla T4 in the same environment with TensorRT. All our models are trained for 300 epochs without pre-training or any
+external data. Both the accuracy and the speed performance of our models are evaluated with the input resolution of 640×640.
+‘‡’ represents that the proposed self-distillation method is utilized. ‘∗’ represents the re-evaluated result of the released model
+through the official code.
+
+run faster due to a relatively lower memory footprint and a           Models               Block           CC    APval   FPS       Params   FLOPs
+                                                                                                                         (bs=32)
+higher degree of parallelism. For YOLOv6-S, the two block
+                                                                                          RepBlock          -    35.2%   1237       4.3M    11.1G
+styles bring similar performance. When it comes to larger             YOLOv6-N
+                                                                                      CSPStackRep Block    1/2   32.7%   1257       2.3M    5.6G
+models, multi-branch structure achieves better performance                                RepBlock          -    43.2%   499       17.2M    44.2G
+in accuracy and speed. And we finally select multi-branch             YOLOv6-S
+                                                                                      CSPStackRep Block    1/2   43.4%   511       11.5M    27.7G
+with a channel coefficient of 2/3 for YOLOv6-M and 1/2                                    RepBlock          -    47.9%   137       67.1M    175.6G
+for YOLOv6-L.                                                         YOLOv6-M        CSPStackRep Block    2/3   48.1%   237       34.3M     82.2G
+                                                                                      CSPStackRep Block    1/2   47.3%   237       27.7M     68.4G
+   Furthermore, we study the influence of width and depth                             CSPStackRep Block    2/3   50.1%   149       54.7M    142.7G
+of the neck on YOLOv6-L. Results in Table 3 show that the             YOLOv6-L
+                                                                                      CSPStackRep Block    1/2   50.1%   151       58.5M    144.0G
+slender neck performs 0.2% better than the wide-shallow
+neck with the similar speed.                                         Table 2: Ablation study on backbones and necks. YOLOv6-
+                                                                     L here is equipped with ReLU.
+
+Combinations of convolutional layers and activation
+functions YOLO series adopted a wide range of acti-
+vation functions, ReLU [27], LReLU [25], Swish [31],                 Moreover, we further verify the effectiveness of combina-
+SiLU [4], Mish [26] and so on. Among these activation                tions of RepConv/ordinary convolution (denoted as Conv)
+functions, SiLU is the most used. Generally speaking,                and ReLU/SiLU/LReLU in networks of different sizes to
+SiLU performs with better accuracy and does not cause too            achieve a better trade-off. As shown in Table 4, Conv with
+much extra computation cost. However, when it comes                  SiLU performs the best in accuracy while the combination
+to industrial applications, especially for deploying mod-            of RepConv and ReLU achieves a better trade-off. We sug-
+els with TensorRT [28] acceleration, ReLU has a greater              gest users adopt RepConv with ReLU in latency-sensitive
+speed advantage because of its fusion into convolution.              applications. We choose to use RepConv/ReLU combi-
+
+                                                                8
+         Width       Depth   APval    FPS       Params   FLOPs                  DH    AF    EB+RN       HC    APval    FPS
+                                      (bs=32)                                                                          (bs=32)
+
+   [192, 384, 768]     5     50.8%    123       58.6 M   144.7 G
+                                                                                %      %        %       %     28.0%     672
+   [128, 256, 512]    12     51.0%    122       58.5 M   144.0 G
+                                                                                !      %        %       %     29.4%     637
+                                                                                !      !        %       %     30.7%     962
+Table 3: Ablation study on the neck settings of YOLOv6-L.                       !      !        !       %     34.3%    1163
+SiLU is selected as the activation function.                                    !      !        !       !     34.5%    1242
+
+                                                                       Table 5: Ablation study on all network designs in an incre-
+        Model          Conv.         Act.       APval    FPS           mental way. FPS is tested with FP16-precision and batch-
+                                                         (bs=32)
+                                                                       size=32 on Tesla T4 GPUs.
+                       Conv       SiLU          36.6%    963
+                      RepConv     SiLU          36.5%    971
+                       Conv       ReLU          34.8%    1246                           Method               APval
+        YOLOv6-N
+                      RepConv     ReLU          35.2%    1233
+                                                                                        ATSS [51]            32.5%
+                       Conv      LReLU          35.4%    983
+                      RepConv    LReLU          35.6%    975
+                                                                                        SimOTA [7]           34.5%
+                                                                                        TAL [5]              35.0%
+                       Conv       SiLU          48.9%    180                            DW [18]              33.4%
+                      RepConv     SiLU          48.9%    180
+                                                                                        ObjectBox [48]       30.1%
+                       Conv       ReLU          47.7%    235
+        YOLOv6-M
+                      RepConv     ReLU          48.1%    236
+                       Conv      LReLU          48.0%    185              Table 6: Comparisons of label assignment methods.
+                      RepConv    LReLU          48.1%    187
+                                                                                        Warmup strategy      APval
+Table 4: Ablation study on combinations of different types
+                                                                                              w/o            34.9%
+of convolutional layers (denoted as Conv.) and activation                                   ATSS [51]        35.0%
+layers (denoted as Act.).                                                                  SimOTA [7]        34.9%
+
+                                                                       Table 7: Comparisons of label assignment methods in
+nation in YOLOv6-N/T/S/M for higher inference speed
+                                                                       warm-up stage.
+and use the Conv/SiLU combination in the large model
+YOLOv6-L to speed up training and improve performance.
+                                                                       best two strategies. Compared with the ATSS, SimOTA can
+Miscellaneous design We also conduct a series of abla-                 increase AP by 2.0%, and TAL brings 0.5% higher AP than
+tion on other network parts mentioned in Section 2.1 based             SimOTA. Considering the stable training and better accu-
+on YOLOv6-N. We choose YOLOv5-N as the baseline and                    racy performance of TAL, we adopt TAL as our label as-
+add other components incrementally. Results are shown                  signment strategy.
+in Table 5. Firstly, with decoupled head (denoted as DH),                 In addition, the implementation of TOOD [5] adopts
+our model is 1.4% more accurate with 5% increase in time               ATSS [51] as the warm-up label assignment strategy dur-
+cost. Secondly, we verify that the anchor-free paradigm is             ing the early training epochs. We also retain the warm-up
+51% faster than the anchor-based one for its 3× less pre-              strategy and further make some explorations on it. Details
+defined anchors, which results in less dimensionality of the           are shown in Table 7, and we can find that without warm-up
+output. Further, the unified modification of the backbone              or warmed up by other strategies (i.e., SimOTA) it can also
+(EfficientRep Backbone) and the neck (Rep-PAN neck), de-               achieve the similar performance.
+noted as EB+RN, brings 3.6% AP improvements, and runs
+21% faster. Finally, the optimized decoupled head (hybrid              3.3.3   Loss functions
+channels, HC) brings 0.2% AP and 6.8% FPS improve-
+                                                                       In the object detection framework, the loss function is com-
+ments in accuracy and speed respectively.
+                                                                       posed of a classification loss, a box regression loss and an
+                                                                       optional object loss, which can be formulated as follows:
+3.3.2    Label Assignment
+                                                                                     Ldet = Lcls + λLreg + µLobj ,               (3)
+In Table 6, we analyze the effectiveness of mainstream label
+assign strategies. Experiments are conducted on YOLOv6-                where Lcls , Lreg and Lobj are classification loss, regression
+N. As expected, we observe that SimOTA and TAL are the                 loss and object loss. λ and µ are hyperparameters.
+
+                                                                   9
+          Model          Classification Loss   APval                                  Model             Loss       APval
+                           Focal Loss [22]     35.0%                                                 GIoU [35]     35.1%
+                           Poly Loss [17]      34.0%                                  YOLOv6-N       CIoU [52]     35.1%
+          YOLOv6-N
+                             QFL [20]          35.4%                                                 SIoU [8]      35.5%
+                             VFL [50]          35.2%
+                                                                                                     GIoU [35]     43.1%
+                           Focal Loss [22]     42.9%                                  YOLOv6-S       CIoU [52]     43.1%
+                           Poly Loss [17]      41.5%                                                 SIoU [8]      43.3%
+          YOLOv6-S
+                             QFL [20]          43.1%
+                                                                                                     GIoU [35]     48.2%
+                             VFL [50]          43.2%
+                                                                                      YOLOv6-M       CIoU [52]     48.3%
+                           Focal Loss [22]     48.0%                                                 SIoU [8]      48.1%
+                           Poly Loss [17]      46.9%
+          YOLOv6-M
+                             QFL [20]          48.0%                    Table 9: Ablation study on IoU-series box regression loss
+                             VFL [50]          48.1%                    functions. The classification loss is VFL [50].
+
+  Table 8: Ablation study on classification loss functions.
+                                                                                  Method            Loss       APval       FPS
+                                                                                                                           (bs=32)
+
+   In this subsection, we evaluate each loss function                                               w/o        35.0%    1226
+on YOLOv6. Unless otherwise specified, the baselines                              YOLOv6-N        DFL [20]     35.2%    1022
+for YOLOv6-N, YOLOv6-S and YOLOv6-M are 35.0%,                                                   DFLv2 [19]    35.2%     819
+42.9% and 48.0% trained with TAL, Focal Loss and GIoU                                               w/o        42.9%       486
+Loss.                                                                             YOLOv6-S        DFL [20]     43.0%       461
+                                                                                                 DFLv2 [19]    43.0%       422
+Classification Loss We experiment Focal Loss [22], Poly                                             w/o        48.0%       233
+loss [17], QFL [20] and VFL [50] on YOLOv6-N/S/M. As                              YOLOv6-M        DFL [20]     48.2%       236
+can be seen in Table 8, VFL brings 0.2%/0.3%/0.1% AP                                             DFLv2 [19]    48.3%       226
+improvements on YOLOv6-N/S/M respectively compared
+with Focal Loss. We choose VFL as the classification loss                 Table 10: Ablation study on probability loss functions.
+function.
+                                                                                     Method         Object Loss     APval
+Regression Loss IoU-series and probability loss func-                                                      %        35.0%
+tions are both experimented with on YOLOv6-N/S/M.                                    YOLOv6-N
+                                                                                                           !        33.9%
+    The latest IoU-series losses are utilized in YOLOv6-
+N/S/M. Experiment results in Table 9 show that SIoU Loss                                                   %        42.9%
+                                                                                     YOLOv6-S
+outperforms others for YOLOv6-N and YOLOv6-T, while                                                        !        41.4%
+CIoU Loss performs better on YOLOv6-M.                                                                     %        48.0%
+    For probability losses, as listed in Table 10, introduc-                         YOLOv6-M
+                                                                                                           !        46.5%
+ing DFL can obtain 0.2%/0.1%/0.2% performance gain
+for YOLOv6-N/S/M respectively. However, the inference                              Table 11: Effectiveness of object loss.
+speed is greatly affected for small models. Therefore, DFL
+is only introduced in YOLOv6-M/L.
+                                                                        obviously increases the difficulty. Based on the experimen-
+Object Loss Object loss is also experimented with                       tal results and this analysis, the object loss is then discarded
+YOLOv6, as shown in Table 11. From Table 11, we can                     in YOLOv6.
+see that object loss has negative effects on YOLOv6-N/S/M
+                                                                        3.4. Industry-handy improvements
+networks, where the maximum decrease is 1.1% AP on
+YOLOv6-N. The negative gain may come from the con-                      More training epochs In practice, more training epochs
+flict between the object branch and the other two branches              is a simple and effective way to further increase the accu-
+in TAL. Specifically, in the training stage, IoU between pre-           racy. Results of our small models trained for 300 and 400
+dicted boxes and ground-truth ones, as well as classification           epochs are shown in Table 12. We observe that training for
+scores are used to jointly build a metric as the criteria to as-        longer epochs substantially boosts AP by 0.4%, 0.6%, 0.5%
+sign labels. However, the introduced object branch extends              for YOLOv6-N, T, S respectively. Considering the accept-
+the number of tasks to be aligned from two to three, which              able cost and the produced gain, it suggests that training for
+
+                                                                   10
+           Model          300 epochs   400 epochs                                        Image     Border    Close
+                                                                             Model                                    APval
+                                                                                          Size      Size     Mosaic
+           YOLOv6-N         35.9%        36.3%
+           YOLOv6-T         40.3%        40.9%                                            640        16         %     36.0%
+           YOLOv6-S         43.4%        43.9%                                            640        16         !     36.2%
+                                                                             YOLOv6-N     640         0         %     35.6%
+Table 12: Experiments of more training epochs on small                                    640         0         !     36.0%
+models.                                                                                   634         3         !     36.2%
+                                                                                          640        16         %     43.4%
+                                                                                          640        16         !     43.9%
+400 epochs is a better convergence scheme for YOLOv6.                        YOLOv6-S     640         0         %     42.9%
+                                                                                          640         0         !     43.4%
+            Cls.   Reg.   Weight Decay    APval                                           634         3         !     43.7%
+             %      %           %         51.0%                                           640        16         %     48.4%
+             !      %           %         51.4%                                           640        16         !     48.4%
+             !      !           %         51.7%                              YOLOv6-M     640         0         %     47.7%
+             !      !           !         52.3%                                           640         0         !     47.9%
+                                                                                          634         3         !     48.5%
+     Table 13: Ablation study on the self-distillation.
+                                                                     Table 14: Experimental results about the strategies for solv-
+                                                                     ing the problem of the performance degradation without ex-
+                                                                     tra gray border.
+
+Self-distillation We conducted detailed experiments to
+verify the proposed self-distillation method on YOLOv6-              3.5. Quantization Results
+L. As can be seen in Table 13, applying the self-distillation
+only on the classification branch can bring 0.4% AP im-                 We take YOLOv6-S as an example to validate our quan-
+provement. Furthermore, we simply perform the self-                  tization method. The following experiment is on both two
+distillation on the box regression task to have 0.3% AP in-          releases. The baseline model is trained for 300 epochs.
+crease. The introduction of weight decay boosts the model
+by 0.6% AP.                                                          3.5.1    PTQ
+                                                                     The average performance is substantially improved when
+                                                                     the model is trained with RepOptimizer, see Table 15. Re-
+Gray border of images In Section 2.4.3, we introduce                 pOptimizer is in general faster and nearly identical.
+a strategy to solve the problem of performance degrada-
+tion without extra gray borders. Experimental results are
+                                                                        Model                      FP32 APval   PTQ INT8 APval
+shown in Table 14. In these experiments, YOLOv6-N and
+YOLOv6-S are trained for 400 epochs and YOLOv6-M                        (v1.0)
+                                                                        YOLOv6-S                      42.4            35.0
+for 300 epochs. It can be observed that the accuracy of                 YOLOv6-S w/ RepOptimizer      42.4            40.9
+YOLOv6-N/S/M is lowered by 0.4%/0.5%/0.7% without
+                                                                        (v2.0)
+Mosaic fading when removing the gray border. However,                   YOLOv6-S                      43.4            41.3
+the performance degradation becomes 0.2%/0.5%/0.5%                      YOLOv6-S w/ RepOptimizer      43.1            42.6
+when adopting Mosaic fading, from which we find that, on
+the one hand, the problem of performance degradation is
+mitigated. On the other hand, the accuracy of small models           Table 15: PTQ performance of YOLOv6s trained with Re-
+(YOLOv6-N/S) is improved whether we pad gray borders                 pOptimizer.
+or not. Moreover, we limit the input images to 634×634
+and add gray borders by 3 pixels wide around the edges
+(more results can be found in Appendix C). With this strat-          3.5.2    QAT
+egy, the size of the final images is the expected 640×640.
+The results in Table 14 indicate that the final performance          For v1.0, we apply fake quantizers to non-sensitive layers
+of YOLOv6-N/S/M is even 0.2%/0.3%/0.1% more accurate                 obtained from Section 2.5.2 to perform quantization-aware
+with the final image size reduced from 672 to 640.                   training and call it partial QAT. We compare the result with
+
+                                                                11
+full QAT in Table 16. Partial QAT leads to better accuracy                       [2] Xiaohan Ding, Honghao Chen, Xiangyu Zhang, Kaiqi
+with a slightly reduced throughput.                                                  Huang, Jungong Han, and Guiguang Ding.                   Re-
+                                                                                     parameterizing your optimizers rather than architectures.
+   Model                                           INT8 APval        FPS             arXiv preprint arXiv:2205.15242, 2022. 2, 3, 6
+   YOLOv6-S                                              35.0        556
+                                                                                 [3] Xiaohan Ding, Xiangyu Zhang, Ningning Ma, Jungong Han,
+   YOLOv6-S + RepOpt + Partial QAT + CW Distill          42.3        503             Guiguang Ding, and Jian Sun. Repvgg: Making vgg-style
+   YOLOv6-S + RepOpt + QAT + CW Distill                  42.1        528             convnets great again. In Proceedings of the IEEE/CVF Con-
+                                                                                     ference on Computer Vision and Pattern Recognition, pages
+                                                                                     13733–13742, 2021. 2, 3, 4
+Table 16: QAT performance of YOLOv6-S (v1.0) under dif-                          [4] Stefan Elfwing, Eiji Uchibe, and Kenji Doya. Sigmoid-
+ferent settings.                                                                     weighted linear units for neural network function approxima-
+                                                                                     tion in reinforcement learning. Neural Networks, 107:3–11,
+    Due to the removal of quantization-sensitive layers in                           2018. 8
+v2.0 release, we directly use full QAT on YOLOv6-S                               [5] Chengjian Feng, Yujie Zhong, Yu Gao, Matthew R Scott,
+                                                                                     and Weilin Huang. Tood: Task-aligned one-stage object de-
+trained with RepOptimizer. We eliminate inserted quantiz-
+                                                                                     tection. In ICCV, 2021. 2, 4, 9
+ers through graph optimization to obtain higher accuracy
+                                                                                 [6] Zheng Ge, Songtao Liu, Zeming Li, Osamu Yoshie, and Jian
+and faster speed. We compare the distillation-based quanti-                          Sun. Ota: Optimal transport assignment for object detec-
+zation results from PaddleSlim [30] in Table 17. Note our                            tion. 2021 IEEE/CVF Conference on Computer Vision and
+quantized version of YOLOv6-S is the fastest and the most                            Pattern Recognition (CVPR), pages 303–312, 2021. 4
+accurate, also see Fig. 1.                                                       [7] Zheng Ge, Songtao Liu, Feng Wang, Zeming Li, and Jian
+                                                                                     Sun. Yolox: Exceeding yolo series in 2021. arXiv preprint
+   Model                            APval    FPSbs=1            FPSbs=32             arXiv:2107.08430, 2021. 2, 4, 5, 6, 7, 8, 9, 15
+   YOLOv5-S [30]                     36.9         502†            N/A            [8] Zhora Gevorgyan. Siou loss: More powerful learning for
+   YOLOv6-S∗ [30]                    41.3         579†            N/A                bounding box regression. arXiv preprint arXiv:2205.12740,
+   YOLOv7-Tiny [30]                  37.0         512†            N/A                2022. 3, 5, 10
+   YOLOv6-S (FP16)                   43.4         377†            541†           [9] Golnaz Ghiasi, Tsung-Yi Lin, and Quoc V Le. Nas-fpn:
+   YOLOv6-S (Our QAT strategy)       43.3         596†            869†               Learning scalable feature pyramid architecture for object de-
+                                                                                     tection. In Proceedings of the IEEE/CVF conference on
+                                                                                     computer vision and pattern recognition, pages 7036–7045,
+Table 17: QAT performance of YOLOv6-S (v2.0) com-                                    2019. 4
+pared with other quantized detectors. ‘∗ ’: based on v1.0                       [10] Jocher Glenn. YOLOv5 release v6.1. https://github.
+release. ‘† ’: We tested with TensorRT 8 on Tesla T4 with a                          com/ultralytics/yolov5/releases/tag/v6.
+                                                                                     1, 2022. 2, 4, 6, 7, 8, 15
+batch size of 1 and 32.
+                                                                                [11] Jiabo He, Sarah Erfani, Xingjun Ma, James Bailey, Ying Chi,
+                                                                                     and Xian-Sheng Hua. α-iou: A family of power intersection
+                                                                                     over union losses for bounding box regression. Advances
+4. Conclusion                                                                        in Neural Information Processing Systems, 34:20230–20242,
+   In a nutshell, with the persistent industrial requirements                        2021. 5
+in mind, we present the current form of YOLOv6, carefully                       [12] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun.
+examining all the advancements of components of object                               Deep residual learning for image recognition. In Proceed-
+detectors up to date, meantime instilling our thoughts and                           ings of the IEEE conference on computer vision and pattern
+practices. The result surpasses other available real-time                            recognition, pages 770–778, 2016.
+detectors in both accuracy and speed. For the convenience                       [13] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun.
+of the industrial deployment, we also supply a customized                            Identity mappings in deep residual networks. In European
+quantization method for YOLOv6, rendering an ever-fast                               conference on computer vision, pages 630–645. Springer,
+detector out-of-box. We sincerely thank the academic and                             2016. 3
+industrial community for their brilliant ideas and endeav-                      [14] Gao Huang, Zhuang Liu, Laurens Van Der Maaten, and Kil-
+ors. In the future, we will continue expanding this project                          ian Q Weinberger. Densely connected convolutional net-
+to meet higher standards and more demanding scenarios.                               works. In Proceedings of the IEEE conference on computer
+                                                                                     vision and pattern recognition, pages 4700–4708, 2017. 3
+                                                                                [15] Alex Krizhevsky, Ilya Sutskever, and Geoffrey E Hinton.
+References                                                                           Imagenet classification with deep convolutional neural net-
+                                                                                     works. Advances in neural information processing systems,
+ [1] Alexey Bochkovskiy, Chien-Yao Wang, and Hong-                                   25, 2012. 3
+     Yuan Mark Liao. Yolov4: Optimal speed and accuracy of                      [16] Hei Law and Jia Deng. Cornernet: Detecting objects as
+     object detection. arXiv preprint arXiv:2004.10934, 2020. 2,                     paired keypoints. In Proceedings of the European confer-
+     4, 6, 7                                                                         ence on computer vision (ECCV), pages 734–750, 2018. 4
+
+                                                                           12
+[17] Zhaoqi Leng, Mingxing Tan, Chenxi Liu, Ekin Do-                       [31] Prajit Ramachandran, Barret Zoph, and Quoc V Le.
+     gus Cubuk, Xiaojie Shi, Shuyang Cheng, and Dragomir                        Searching for activation functions.          arXiv preprint
+     Anguelov. Polyloss: A polynomial expansion perspec-                        arXiv:1710.05941, 2017. 8
+     tive of classification loss functions.        arXiv preprint          [32] Joseph Redmon, Santosh Divvala, Ross Girshick, and Ali
+     arXiv:2204.12511, 2022. 5, 10                                              Farhadi. You only look once: Unified, real-time object de-
+[18] Shuai Li, Chenhang He, Ruihuang Li, and Lei Zhang. A                       tection. In Proceedings of the IEEE conference on computer
+     dual weighting label assignment scheme for object detection.               vision and pattern recognition, pages 779–788, 2016. 2
+     In Proceedings of the IEEE/CVF Conference on Computer                 [33] Joseph Redmon and Ali Farhadi. Yolo9000: better, faster,
+     Vision and Pattern Recognition (CVPR), pages 9387–9396,                    stronger. In Proceedings of the IEEE conference on computer
+     June 2022. 2, 4, 9                                                         vision and pattern recognition, pages 7263–7271, 2017. 2
+[19] Xiang Li, Wenhai Wang, Xiaolin Hu, Jun Li, Jinhui Tang,               [34] Joseph Redmon and Ali Farhadi. Yolov3: An incremental
+     and Jian Yang. Generalized focal loss v2: Learning reliable                improvement. arXiv preprint arXiv:1804.02767, 2018. 2
+     localization quality estimation for dense object detection. In        [35] Hamid Rezatofighi, Nathan Tsoi, JunYoung Gwak, Amir
+     Proceedings of the IEEE/CVF Conference on Computer Vi-                     Sadeghian, Ian Reid, and Silvio Savarese. Generalized in-
+     sion and Pattern Recognition, pages 11632–11641, 2021. 5,                  tersection over union: A metric and a loss for bounding
+     10                                                                         box regression. In Proceedings of the IEEE/CVF conference
+[20] Xiang Li, Wenhai Wang, Lijun Wu, Shuo Chen, Xiaolin Hu,                    on computer vision and pattern recognition, pages 658–666,
+     Jun Li, Jinhui Tang, and Jian Yang. Generalized focal loss:                2019. 3, 5, 10
+     Learning qualified and distributed bounding boxes for dense           [36] Changyong Shu, Yifan Liu, Jianfei Gao, Zheng Yan, and
+     object detection. Advances in Neural Information Processing                Chunhua Shen. Channel-wise knowledge distillation for
+     Systems, 33:21002–21012, 2020. 3, 5, 6, 10                                 dense prediction. In Proceedings of the IEEE/CVF Inter-
+[21] Tsung-Yi Lin, Piotr Dollár, Ross Girshick, Kaiming He,                    national Conference on Computer Vision, pages 5311–5320,
+     Bharath Hariharan, and Serge Belongie. Feature pyra-                       2021. 2, 3, 7
+     mid networks for object detection. In Proceedings of the              [37] Karen Simonyan and Andrew Zisserman. Very deep convo-
+     IEEE conference on computer vision and pattern recogni-                    lutional networks for large-scale image recognition. arXiv
+     tion, pages 2117–2125, 2017. 4                                             preprint arXiv:1409.1556, 2014. 3
+[22] Tsung-Yi Lin, Priya Goyal, Ross Girshick, Kaiming He, and             [38] Christian Szegedy, Wei Liu, Yangqing Jia, Pierre Sermanet,
+     Piotr Dollár. Focal loss for dense object detection. In Pro-              Scott Reed, Dragomir Anguelov, Dumitru Erhan, Vincent
+     ceedings of the IEEE international conference on computer                  Vanhoucke, and Andrew Rabinovich. Going deeper with
+     vision, pages 2980–2988, 2017. 5, 10                                       convolutions. In Proceedings of the IEEE conference on
+                                                                                computer vision and pattern recognition, pages 1–9, 2015.
+[23] Tsung-Yi Lin, Michael Maire, Serge Belongie, James Hays,
+                                                                                3
+     Pietro Perona, Deva Ramanan, Piotr Dollár, and C Lawrence
+     Zitnick. Microsoft coco: Common objects in context. In                [39] Christian Szegedy, Vincent Vanhoucke, Sergey Ioffe, Jon
+     European conference on computer vision, pages 740–755.                     Shlens, and Zbigniew Wojna. Rethinking the inception archi-
+     Springer, 2014. 7                                                          tecture for computer vision. In Proceedings of the IEEE con-
+                                                                                ference on computer vision and pattern recognition, pages
+[24] Shu Liu, Lu Qi, Haifang Qin, Jianping Shi, and Jiaya Jia.
+                                                                                2818–2826, 2016. 3
+     Path aggregation network for instance segmentation. In Pro-
+                                                                           [40] Mingxing Tan, Ruoming Pang, and Quoc V Le. Efficientdet:
+     ceedings of the IEEE conference on computer vision and pat-
+                                                                                Scalable and efficient object detection. In Proceedings of
+     tern recognition, pages 8759–8768, 2018. 2, 4
+                                                                                the IEEE/CVF conference on computer vision and pattern
+[25] Andrew L Maas, Awni Y Hannun, Andrew Y Ng, et al. Rec-
+                                                                                recognition, pages 10781–10790, 2020. 4
+     tifier nonlinearities improve neural network acoustic models.
+                                                                           [41] Zhi Tian, Chunhua Shen, Hao Chen, and Tong He. FCOS:
+     In Proc. icml, volume 30, page 3. Citeseer, 2013. 8
+                                                                                Fully convolutional one-stage object detection. In Proc. Int.
+[26] Diganta Misra. Mish: A self regularized non-monotonic                      Conf. Computer Vision (ICCV), 2019. 4, 5
+     neural activation function. arXiv preprint arXiv:1908.08681,          [42] Chien-Yao Wang, Alexey Bochkovskiy, and Hong-
+     4(2):10–48550, 2019. 8                                                     Yuan Mark Liao. Yolov7: Trainable bag-of-freebies sets
+[27] Vinod Nair and Geoffrey E Hinton. Rectified linear units                   new state-of-the-art for real-time object detectors. arXiv
+     improve restricted boltzmann machines. In Icml, 2010. 8                    preprint arXiv:2207.02696, 2022. 2, 6, 7, 8, 15
+[28] NVIDIA. TensorRT. https://developer.nvidia.                           [43] Chien-Yao Wang, Hong-Yuan Mark Liao, Yueh-Hua Wu,
+     com/tensorrt, 2018. 7, 8                                                   Ping-Yang Chen, Jun-Wei Hsieh, and I-Hau Yeh. Cspnet: A
+[29] NVIDIA.              pytorch-quantization’s documentation.                 new backbone that can enhance learning capability of cnn.
+     https://docs.nvidia.com/deeplearning/                                      In Proceedings of the IEEE/CVF conference on computer
+     tensorrt/pytorch-quantization-toolkit/                                     vision and pattern recognition workshops, pages 390–391,
+     docs/index.html, 2021. 7                                                   2020. 2
+[30] PaddleSlim.        PaddleSlim documentation.         https:           [44] Shangliang Xu, Xinxin Wang, Wenyu Lv, Qinyao Chang,
+     //github.com/PaddlePaddle/PaddleSlim/                                      Cheng Cui, Kaipeng Deng, Guanzhong Wang, Qingqing
+     tree/develop/example/auto_compression/                                     Dang, Shengyu Wei, Yuning Du, et al. Pp-yoloe: An evolved
+     pytorch_yolo_series, 2022. 12                                              version of yolo. arXiv preprint arXiv:2203.16250, 2022. 2
+
+                                                                      13
+[45] Shangliang Xu, Xinxin Wang, Wenyu Lv, Qinyao Chang,
+     Cheng Cui, Kaipeng Deng, Guanzhong Wang, Qingqing
+     Dang, Shengyu Wei, Yuning Du, et al. Pp-yoloe: An evolved
+     version of yolo. arXiv preprint arXiv:2203.16250, 2022. 4,
+     7, 8, 15
+[46] Ze Yang, Shaohui Liu, Han Hu, Liwei Wang, and Stephen
+     Lin. Reppoints: Point set representation for object detection.
+     In Proceedings of the IEEE/CVF International Conference
+     on Computer Vision, pages 9657–9666, 2019. 4
+[47] Jiahui Yu, Yuning Jiang, Zhangyang Wang, Zhimin Cao, and
+     Thomas Huang. Unitbox: An advanced object detection net-
+     work. In Proceedings of the 24th ACM international confer-
+     ence on Multimedia, pages 516–520, 2016. 5
+[48] Mohsen Zand, Ali Etemad, and Michael A. Greenspan. Ob-
+     jectbox: From centers to boxes for anchor-free object detec-
+     tion. ArXiv, abs/2207.06985, 2022. 2, 4, 9
+[49] Hongyi Zhang, Moustapha Cisse, Yann N Dauphin, and
+     David Lopez-Paz. mixup: Beyond empirical risk minimiza-
+     tion. arXiv preprint arXiv:1710.09412, 2017. 7
+[50] Haoyang Zhang, Ying Wang, Feras Dayoub, and Niko Sun-
+     derhauf. Varifocalnet: An iou-aware dense object detector.
+     In Proceedings of the IEEE/CVF Conference on Computer
+     Vision and Pattern Recognition, pages 8514–8523, 2021. 3,
+     5, 10
+[51] Shifeng Zhang, Cheng Chi, Yongqiang Yao, Zhen Lei, and
+     Stan Z. Li. Bridging the gap between anchor-based and
+     anchor-free detection via adaptive training sample selection.
+     In CVPR, 2020. 2, 4, 9
+[52] Zhaohui Zheng, Ping Wang, Wei Liu, Jinze Li, Rongguang
+     Ye, and Dongwei Ren. Distance-iou loss: Faster and better
+     learning for bounding box regression. In Proceedings of the
+     AAAI conference on artificial intelligence, volume 34, pages
+     12993–13000, 2020. 5, 10
+[53] Xingyi Zhou, Dequan Wang, and Philipp Krähenbühl. Ob-
+     jects as points. arXiv preprint arXiv:1904.07850, 2019. 4
+
+                                                                      14
+A. Detailed Latency and Throughput Bench-
+                                                                             Method                FPS        FPS              Latency
+   mark                                                                                            (bs=1)         (bs=32)              (bs=1)
+
+A.1. Setup                                                                   YOLOv5-N [10]         709        1891               1.3 ms
+                                                                             YOLOv5-S [10]         571        1354               1.6 ms
+    Unless otherwise stated, all the reported latency is mea-                YOLOv5-M [10]         332         685               2.9 ms
+sured on an NVIDIA Tesla T4 GPU with TensorRT ver-                           YOLOv5-L [10]         215         426               4.5 ms
+sion 7.2.1.6. Due to the large variance of the hardware and                  YOLOX-Tiny [7]        739        3271               1.3 ms
+software settings, we re-measure latency and throughput of                   YOLOX-S [7]           515        1254               1.9 ms
+all the models under the same configuration (both hardware                   YOLOX-M [7]           308         605               3.2 ms
+and software). For a handy reference, we also switch Ten-                    YOLOX-L [7]           189         370               5.2 ms
+sorRT versions (Table 18) for consistency check. Latency
+                                                                             PPYOLOE-S [45]        435        1117               2.2 ms
+on a V100 GPU (Table 19) is included for a convenient                        PPYOLOE-M [45]        263         583               3.8 ms
+comparison. This gives us a full spectrum view of state-                     PPYOLOE-L [45]        194         415               5.1 ms
+of-the-art detectors.
+                                                                             YOLOv7-Tiny [42]      647        1269               1.5 ms
+A.2. T4 GPU Latency Table with TensorRT 8                                    YOLOv7 [42]           229         425               4.3 ms
+  See Table 18. The throughput of YOLOv6 models still                        YOLOv6-N              752        2031               1.0 ms
+emulates their peers.                                                        YOLOv6-T              604        1724               1.4 ms
+                                                                             YOLOv6-S              507        1546               1.7 ms
+                                                                             YOLOv6-M              287         750               3.4 ms
+        Method               FPS      FPS       Latency                      YOLOv6-L-ReLU         198         476               5.0 ms
+                             (bs=1)   (bs=32)     (bs=1)
+                                                                             YOLOv6-L              175         416               5.6 ms
+        YOLOv5-N [10]        702      843       1.4 ms
+        YOLOv5-S [10]        433      515       2.3 ms               Table 19: YOLO-series comparison of latency and through-
+        YOLOv5-M [10]        202      235       4.9 ms               put on a V100 GPU. We measure all models at FP16-
+        YOLOv5-L [10]        126      137       7.9 ms
+                                                                     precision with the input size 640×640 in the exact same
+        YOLOX-Tiny [7]       766      1393      1.3 ms               environment.
+        YOLOX-S [7]          313       489      2.6 ms
+        YOLOX-M [7]          159       204      5.3 ms
+        YOLOX-L [7]          104       117      9.0 ms               Deep Neural Network (DNN), as shown in Table 20.
+        PPYOLOE-S [45]       357      493       2.8 ms
+        PPYOLOE-M [45]       163      210       6.1 ms                          Method                 Input                Latency
+                                                                                                                              (bs=1)
+        PPYOLOE-L [45]       110      145       9.1 ms
+                                                                                YOLOv5-N [10]               640         118.9 ms
+        YOLOv7-Tiny [42]     464      568       2.1 ms                          YOLOv5-S [10]               640         202.2 ms
+        YOLOv7 [42]          128      135       7.6 ms
+                                                                                YOLOX-Tiny [7]              416         144.2 ms
+        YOLOv6-N             810      1323      1.2 ms                          YOLOX-S [7]                 640         164.6 ms
+        YOLOv6-T             469       677      2.1 ms                          YOLOX-M [7]                 640         357.9 ms
+        YOLOv6-S             362       522      2.7 ms
+        YOLOv6-M             180       241      5.6 ms                          YOLOv7-Tiny [42]            640         137.5 ms
+        YOLOv6-L-ReLU        111       145      9.0 ms
+                                                                                YOLOv6-N                    640          70.0 ms
+        YOLOv6-L             105       131      9.6 ms
+                                                                                YOLOv6-T                    640         128.1 ms
+                                                                                YOLOv6-S                    640         163.4 ms
+Table 18: YOLO-series comparison of latency and through-
+put on a T4 GPU with a higher version of TensorRT (8.2).             Table 20: YOLO-series comparison of latency on a typical
+                                                                     CPU. We measure all models at FP32-precision with the
+A.3. V100 GPU Latency Table                                          input size 640×640 in the exact same environment.
+
+   See Table 19. The speed advantage of YOLOv6 is
+largely maintained.                                                  B. Quantization Details
+A.4. CPU Latency                                                     B.1. Feature Distribution Comparison
+  We evaluate the performance of our models and other                   We illustrate the feature distribution of more layers that
+competitors on a 2.6 GHz Intel Core i7 CPU using OpenCV              are much alleviated after trained with RepOptimizer, see
+
+                                                                15
+Fig. 6.
+B.2. Sensitivity Analysis Results
+   See Fig. 7, we observe that SNR and Cosine similar-
+ity gives highly correlated results. However, directly eval-
+uating AP produces a different panorama. Nevertheless, in
+terms of final quantization performance, MSE is the closest
+to direct AP evaluation, see Table 21.
+
+              Model                    APval
+              MSE                       41.5
+              Cosine Similarity         41.1
+              SNR                       41.1
+              Direct AP Evaluation      42.0
+
+Table 21: Partial post-training quantization performance
+w.r.t. difference sensitivity metrics.
+
+C. Analysis of Gray Border
+   To analyze the effect of the gray border, we further ex-
+plore different border settings with the loaded images re-
+sized to different sizes and padded to 640×640. For ex-
+ample, when the image size is 608, and the border size is
+set to 16, and so on. In addition, we alleviate a problem of
+the information misalignment between pre-processing and
+post-processing via a simple adjustment. Results are shown
+in Fig. 8. We can observe that each model achieves the best
+AP with a different border size. Additionally, compared
+with an input size of 640, our models get about 0.3% higher
+AP on average if the input image size locates in the range
+from 632 to 638.
+
+                                                               16
+                                                      (a)                                                                                                  (b)
+
+                     Figure 6: More examples of better optimized layers in YOLOv6s that are otherwise hard to quantize.
+
+                           Figure 7: Quantization sensitivity analysis of all layers in YOLOv6s trained with RepOptimizer.
+              36.3                                                                 41.1                                                            43.8
+              36.2                                                                 41.1                                                            43.8
+              36.2                                                                 41.0                                                            43.7
+COCO AP (%)
+
+                                                                     COCO AP (%)
+
+                                                                                                                                     COCO AP (%)
+
+              36.1                                                                 41.0                                                            43.6
+              36.1                                                                 40.9                                                            43.6
+              36.1                                                                 40.9                                                            43.6
+              36.0                                                                 40.8                                                            43.5
+              36.0                                                                 40.8                                                            43.5
+                                                      YOLOv6-N                                                           YOLOv6-T                                                         YOLOv6-S
+              35.9                                                                 40.7                                                            43.4
+                     610     615   620 625 630        635   640                           610   615   620 625 630        635   640                        610    615   620 625 630        635   640
+                                   Input image size                                                   Input image size                                                 Input image size
+
+                                       (a)                                                                (b)                                                              (c)
+              49.5                                                                 51.7                                                            52.5
+              49.5                                                                 51.6                                                            52.4
+              49.4                                                                                                                                 52.3
+COCO AP (%)
+
+                                                                     COCO AP (%)
+
+                                                                                                                                     COCO AP (%)
+
+              49.4                                                                 51.5
+                                                                                                                                                   52.2
+              49.3                                                                 51.4
+                                                                                                                                                   52.1
+              49.3                                                                 51.3
+              49.2                                                                                                                                 52.0
+              49.2                                                                 51.2                                                            51.9
+                                                      YOLOv6-M                                                       YOLOv6-L-ReLU                                                        YOLOv6-L
+              49.1                                                                 51.1                                                            51.8
+                     610     615   620 625 630        635   640                           610   615   620 625 630        635   640                        610    615   620 625 630        635   640
+                                   Input image size                                                   Input image size                                                 Input image size
+
+                                       (d)                                                                (e)                                                              (f)
+
+                                                                 Figure 8: Analysis of the gray border problem.
+
+                                                                                                          17

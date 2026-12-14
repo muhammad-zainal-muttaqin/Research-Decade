@@ -1,0 +1,942 @@
+FFB6D: A Full Flow Bidirectional Fusion Network for 6D Pose Estimation
+
+                                                     Yisheng He1 Haibin Huang3 Haoqiang Fan2 Qifeng Chen1                                                  Jian Sun2
+                                         1                                                2                                                                 3
+                                           Hong Kong University of Science and Technology   Megvii Technology                                                 Kuaishou Technology
+
+                                                                Abstract                                                       CNN Encoder   CNN Decoder
+arXiv:2103.02242v1 [cs.CV] 3 Mar 2021
+
+                                           In this work, we present FFB6D, a Full Flow
+                                        Bidirectional fusion network designed for 6D pose estima-
+                                                                                                                                                                Dense         Pose
+                                        tion from a single RGBD image. Our key insight is that                                                                  Fusion     Estimation
+                                        appearance information in the RGB image and geometry                                   Point Cloud   Point Cloud
+                                        information from the depth image are two complementary                                  Encoder       Decoder
+
+                                        data sources, and it still remains unknown how to fully            (a) The DenseFusion [66] Network. The two networks extract features
+                                                                                                           from different modalities of data separately without any communication,
+                                        leverage them. Towards this end, we propose FFB6D, which
+                                                                                                           util the final layers of the encoding-decoding architecture.
+                                        learns to combine appearance and geometry information
+                                        for representation learning as well as output representa-                              CNN Encoder   CNN Decoder
+
+                                        tion selection. Specifically, at the representation learning                                                                 Fusion module
+
+                                        stage, we build bidirectional fusion modules in the full
+                                        flow of the two networks, where fusion is applied to each
+                                        encoding and decoding layer. In this way, the two net-                                                                Concate-         Pose
+                                                                                                                                                                nate        Estimation
+                                        works can leverage local and global complementary in-
+                                                                                                                               Point Cloud   Point Cloud
+                                        formation from the other one to obtain better representa-                               Encoder       Decoder
+                                        tions. Moreover, at the output representation stage, we            (b) The Proposed Full Flow Bidirectional Fusion Network. Bidirec-
+                                        designed a simple but effective 3D keypoints selection al-         tional fusion modules are added as bridges for information communication
+                                        gorithm considering the texture and geometry information           in the full flow of the two networks, where fusion is applied on each encod-
+                                                                                                           ing and decoding layers. Local and global supplementary information from
+                                        of objects, which simplifies keypoint localization for pre-        each other is shared between the two networks for better appearance and
+                                        cise pose estimation. Experimental results show that our           geometry representation learning, which is crucial for 6D pose estimation.
+                                        method outperforms the state-of-the-art by large margins
+                                        on several benchmarks. Code and video are available at                             Figure 1: Network Comparison
+                                        https://github.com/ethnhe/FFB6D.git.
+
+                                                                                                           to an interesting research question: How to fully leverage
+                                        1. Introduction                                                    the two data modalities effectively for better 6D pose esti-
+                                            6D Pose Estimation is an important component in lots           mation?
+                                        of real-world applications, such as augmented reality [41],           One line of existing works [69, 32] leverage the advan-
+                                        autonomous driving [13, 8, 70] and robotic grasping [9, 63,        tage of the two data sources within cascaded designs. These
+                                        17]. It has been proven a challenging problem due to sensor        works first estimate an initial pose from RGB images and
+                                        noise, varying lighting, and occlusion of scenes. Recently,        then refine it on point clouds using either the Iterative Clos-
+                                        the dramatic growth of deep learning techniques motivates          est Point (ICP) algorithm or multi-view hypothesis verifica-
+                                        several works to tackle this problem using convolution neu-        tion. Such refinement procedures are time-consuming and
+                                        ral networks (CNNs) on RGB images [69, 47, 71, 34]. How-           can not be optimized with the pose from RGB images end-
+                                        ever, the loss of geometry information caused by perspec-          to-end. On the other hand, works like [49, 70] apply a point
+                                        tive projection limits the performance of these approaches         cloud network (PCN) and a CNN to extract dense features
+                                        in challenging scenarios, such as poor lighting conditions,        from the cropped RGB image and point cloud respectively
+                                        low-contrast scenes, and textureless objects. The recent ad-       and the extracted dense features are then concatenated for
+                                        vent of inexpensive RGBD sensors provides extra depth in-          pose estimation [66]. Recently, DenseFusion [66] proposed
+                                        formation to ease the problem [5, 19, 23, 22] and also leads       a better fusion strategy which replaced the naive concatena-
+
+                                                                                                       1
+tion operation with a dense fusion module, shown in Figure                the YCB-Video, LineMOD, and Occlusion LineMOD
+1(a), and delivered improved performance. However, both                   datasets.
+feature concatenation and DenseFusion suffers from perfor-
+                                                                       • In-depth analysis to understand various design choices
+mance degeneration due to the separation of CNN and PCN
+                                                                         of the system.
+in several scenarios, including objects with similar appear-
+ance or with reflective surfaces. Such cases are challenging
+                                                                     2. Related Work
+either for the isolated CNN or the PCN feature extraction.
+   In this work, we propose a full flow bidirectional fusion         2.1. Pose Estimation with RGB Data
+network that perform fusion on each encoding and decod-
+                                                                        This line of works can be divided into three classes,
+ing layers for representation learning from the RGBD im-
+                                                                     holistic approaches, dense correspondence exploring, and
+age, shown in Figure 1(b). Our key insight is that appear-
+                                                                     2D-keypoint-based. Holistic approaches [27, 15, 18, 69,
+ance information in RGB and geometry information in point
+                                                                     33, 64, 59, 61, 45, 55] directly output pose parameters from
+cloud can serve as complementary information during their
+                                                                     RGB images. The non-linearity of rotation space limit the
+feature extraction procedure. Specifically, during the CNN
+                                                                     generalization of these approaches. Instead, dense corre-
+encoding-decoding procedure, it’s hard for CNN to learn a
+                                                                     spondence approaches [36, 60, 14, 2, 42, 28, 12, 34, 67,
+distinctive representation for similar objects from the RGB
+                                                                     6, 6, 21, 4] find the correspondence between image pixels
+image, which, however, is obvious in the PCN’s view. On
+                                                                     and mesh vertexes and recover poses within Perspective-n-
+the other hand, the miss of depth caused by reflective sur-
+                                                                     Point (PnP) manners. Though robust to occlusion, the large
+faces of objects challenges the point cloud only geometry
+                                                                     output space limits the prediction accuracy. Instead, 2D-
+reasoning. Whereas, these objects are visible by CNN from
+                                                                     keypoint-based [54, 53, 43, 29, 44, 47, 73, 38] detect 2D
+RGB images. Hence, it’s necessary to get through the two
+                                                                     keypoints of objects to build the 2D-3D correspondence for
+separated feature extraction branches in the early encoding-
+                                                                     pose estimation. However, the loss of geometry informa-
+decoding stages and the proposed full flow bidirectional fu-
+                                                                     tion due to perspective projections limit the performance of
+sion mechanism bridges this information gap.
+                                                                     these RGB only methods.
+   We further leverage the learned rich appearance and ge-
+ometry representation for the pose estimation stage. We fol-         2.2. Pose Estimation with Point Clouds
+low the pipeline proposed in PVN3D [17], which opens up
+                                                                        The development of depth sensors and point cloud rep-
+new opportunities for the 3D keypoint based 6D pose es-
+                                                                     resentation learning techniques [50, 51] motivates sev-
+timation. However, it only considers the distance between
+                                                                     eral point clouds only approaches. These approaches ei-
+keypoints for 3D keypoint selection. Some selected key-
+                                                                     ther utilize 3D ConvNets [57, 58] or point cloud network
+points might appear in non-salient regions like smooth sur-
+                                                                     [75, 48, 24] for feature extraction and 3D bounding box pre-
+faces without distinctive texture, making it hard to locate.
+                                                                     diction. However, sparsity and non-texture of point cloud
+Instead, we take both the object texture and geometry infor-
+                                                                     limit the performance of these approaches. Besides, objects
+mation into account and propose the SIFT-FPS algorithm
+                                                                     with reflective surfaces can not be captured by depth sen-
+for automatic 3D keypoint selections. Salient keypoints fil-
+                                                                     sors. Therefore, taking RGB images into account is neces-
+tered in this way are easier for the network to locate and the
+                                                                     sary.
+pose estimation performance is facilitated.
+   To fully evaluate our method, we conduct experiments              2.3. Pose Estimation with RGB-D Data
+on three popular benchmark datasets, the YCB-Video,
+LineMOD, and Occlusion LineMOD datasets. Experimen-                      Traditional methods utilize hand-coded [19, 20, 52] tem-
+tal results show that the proposed approach without any              plates or features optimized by surrogate objectives [2,
+time-consuming post-refinement procedure outperforms the             62, 68, 28] from RGBD data and perform correspondence
+state-of-the-art by a large margin.                                  grouping and hypothesis verification. Recent data-driven
+   To summarize, the main contributions of this work are:            approaches propose initial pose from RGB images and re-
+                                                                     fine it with point cloud using ICP [69] or MCN [32] algo-
+   • A novel full flow bidirectional fusion network for rep-         rithms. However, they are time-consuming and are not end-
+     resentation learning from a single scene RGBD image,            to-end optimizable. Instead, works like [31, 35] add appear-
+     which can be generalized to more applications, such as          ance information from CNN on RGB images as comple-
+     3D object detection.                                            mentary information for geometry reasoning on bird-eye-
+                                                                     view (BEV) images of point clouds. But they neglect the
+   • A simple but effective 3D keypoint selection algorithm
+                                                                     help of geometry information for RGB representation learn-
+     that leverages texture and geometry information of ob-
+                                                                     ing, the BEV ignore the pitch and roll of object pose, and
+     ject models.
+                                                                     the regular 2D CNN is not good at contiguous geometry rea-
+   • State-of-the-art 6D pose estimation performance on              soning either. Instead, [70, 49, 66, 74, 65] extract features
+
+                                                                 2
+                                                            Full Flow Bidirectional Fusion Network                                                                             3D-keypoint-based 6D Pose Estimation
+
+                                                                                                                                                                        Instance Semantic
+                                                                                                                                                                          Segmentation
+
+                                                                                                                                                                                               Least-Squares
+                                                                                                                                                                                                  Fitting
+
+                                                                                                                                                                          3D Keypoints
+                                                                                                                                                                           Detection
+                      Convolution            Point Cloud               Fusion from                 Fusion from          RGB                   Point Cloud
+                        Layer               Network Layer              Point to RGB                RGB to Point        Features                Features
+
+(a) The pipeline of FFB6D. A CNN and a point cloud network is utilized for representation learning of RGB image and point cloud respectively. In flow
+of the two networks, bidirectional fusion modules are added as communicate bridges. The extracted per-point features are then fed into an instance semantic
+segmentation and a 3D keypoint voting modules to obtain per-object 3D keypoints. Finally, the pose is recovered within a least-squares fitting algorithm.
+
+                                                                 Max pooling & Shared MLP
+                                                                                                                          RGB Feature Map         XYZ Map
+                             XYZ Map                                                                                                                                                                       Shared MLP
+         RGB Feature Map                                                              Shared MLP
+                                                                                                                                                            Kp2r nearest neighbours
+                                       Kr2p nearest neighbours
+                                                                                              Fused feature                                                                                                         Fused feature
+
+                                                                                                                                                                                         Shared MLP & Max pooling
+
+                                                                                                                                                  Point Cloud
+                             Point Cloud                                                                                Point Cloud Feature
+       Point Cloud Feature
+
+              (b1) Pixel-to-point Fusion From RGB Feature to Point Cloud Feature                                                  (b2) Point-to-pixel Fusion from Point Cloud Feature to RGB Feature
+(b) Dense bidirectional fusion modules. (1) The pixel-to-point fusion modules fuse RGB features to point cloud features. For each point, we find its Kr2p
+nearest neighbors in the XYZ map and gather their corresponding appearance features from the RGB feature map. These features are then processed by max
+pooling and a shared MLP to obtain the most significant appearance features. Finally, a shared MLP fuses the concatenation of the appearance and geometry
+features to obtain the fused point features. (2) The point-to-pixel fusion modules similarly obtain fused pixel features as the pixel-to-point fusion.
+
+                                                                                      Figure 2: Overview of FFB6D.
+
+from RGB images and point clouds using CNN and point                                                                  both the scene and the target object.
+cloud network individually and then fused them for pose es-
+timation. Such approaches are more effective and efficient.
+                                                                                                                      3.1. Overview
+Nevertheless, since the appearance and geometry features                                                                  We propose a full flow bidirectional fusion network to
+are extracted separately, the two networks are not able to                                                            solve the problem, as shown in Figure 2(a). The proposed
+communicate and share information, and thus limit the ex-                                                             framework first extracts the pointwise RGBD feature for
+pression ability of the learned representation. In this work,                                                         per-object 3D keypoints localization. Then the pose pa-
+we add bidirectional fusion modules in the full network flow                                                          rameters are recovered within a least-square fitting manner.
+as communication bridges between the two networks. As-                                                                More specifically, given an RGBD image as input, we uti-
+sisted by supplementary information from another branch,                                                              lize a CNN to extract appearance features from the RGB
+better representation of appearance and geometry features                                                             image, and a point cloud network to extract geometric fea-
+are obtained for pose estimation.                                                                                     tures from point clouds. During the feature extraction flow
+                                                                                                                      of the two networks, point-to-pixel and pixel-to-point fu-
+3. Proposed Method                                                                                                    sion modules are added into each layer as communication
+                                                                                                                      bridges. In this way, the two branches can utilize the ex-
+   Given an RGBD image, the task of object 6D pose es-                                                                tra appearance (geometric) information from the other to
+timation aims to predict a transformation matrix that trans-                                                          facilitate their own representation learning. The extracted
+forms the object from its coordinate system to the camera                                                             pointwise features are then fed into an instance semantic
+coordinate system. Such transformation consists of a rota-                                                            segmentation and a 3D keypoint detection module to obtain
+tion matrix R ∈ SO(3) and a translation matrix T ∈ R3 .                                                               per-object 3D keypoints in the scene. Finally, a least-square
+To tackle the problem, pose estimation algorithms should                                                              fitting algorithm is applied to recover the 6D pose parame-
+fully explore the texture and the geometric information of                                                            ters.
+
+                                                                                                                  3
+3.2. Full Flow Bidirectional Fusion Network                          of kernels to calculate the mean of XYZ within it to gen-
+                                                                     erate a new XYZ coordinate of a pixel. The corresponding
+    Given an aligned RGBD image, we first lift the depth
+                                                                     XYZ map is then obtained by scanning through the XYZ
+image to a point cloud with the camera intrinsic matrix. A
+                                                                     map with the mean kernel in the same stride as CNN. How-
+CNN and a point cloud network (PCN) is then applied for
+                                                                     ever, noise points are produced by the mean operation as
+feature extraction from the RGB image and point cloud re-
+                                                                     the depth changes remarkably on the boundary between the
+spectively. When the information flow through the two net-
+                                                                     foreground objects and the background. Instead, a better
+works, point-to-pixel and pixel-to-point fusion modules are
+                                                                     solution is to resize the XYZ map to the same size as the
+added for bidirectional communication. In this way, each
+                                                                     feature map within the nearest interpolation algorithm.
+branch can leverage local and global information from the
+                                                                         Point-to-pixel fusion from point cloud features to im-
+other to facilitate their representation learning.
+                                                                     age features. These modules build bridges to transfer the
+    Pixel-to-point fusion from image features to point
+                                                                     geometric information obtained from the PCN to the CNN.
+cloud features. These modules share the appearance in-
+                                                                     The procedure is shown on the right side of Figure 2(b).
+formation extracted from CNN to the PCN. One naive way
+                                                                     Same as the pixel-to-point fusion modules, we fuse the fea-
+is to generate a global feature from the RGB feature map
+                                                                     ture densely rather than naively concatenating the global
+and then concatenate it to each point cloud feature. How-
+                                                                     point feature to each pixel. Specifically, for each pixel of
+ever, since most of the pixels are background and there are
+                                                                     feature with its XYZ coordinate, we find its Kp2r nearest
+multi objects in the scene, squeezing the RGB feature map
+                                                                     points from the point cloud and gather the corresponding
+globally would lose lots of detailed information and harm
+                                                                     point features. We squeeze the point features to the same
+the following pose estimation module. Instead, we intro-
+                                                                     channel size as the RGB feature and then use max pooling
+duce a novel pixel to point feature fusion module. Since
+                                                                     to integrate them. The integrated point feature is then con-
+the given RGBD image is well-aligned, we can use the 3D
+                                                                     catenated to the corresponding color feature and mapped by
+point clouds as a bridge to connect the pixel-wise and the
+                                                                     a shared MLP to generate the fused one:
+point-wise features. More specifically, we lift the depth of
+each pixel to its corresponding 3D point with the camera in-                                  Kp2r
+                                                                                     Fp2r = max (M LP (Fpj )),                  (3)
+trinsic matrix and get an XYZ map, aligned with the RGB                                       j=1
+map. As shown in the left part of Figure 2(b), for each point
+                                                                                   Ff usedr =M LP (Frgb ⊕ Fp2r ),               (4)
+feature with its 3D point coordinate, we find its Kr2p near-
+est point in the XYZ map and gather their corresponding              where Fpj denotes the jth nearest point features, Fp2r the
+appearance features from the RGB feature map. We then                integrated point features and ⊕ the concatenate operation.
+use max polling to integrate these neighboring appearance               Dense RGBD feature embedding With the proposed
+features following [51], and apply shared Multi-Layer Per-           full flow fusion network, we obtain dense appearance em-
+ceptrons (MLPs) to squeeze it to the same channel size as            beddings from the CNN branch and dense geometry fea-
+the point cloud feature:                                             tures from the PCN branch. We then find the correspon-
+                                                                     dence between them by projecting each point to the image
+                                 Kr2p
+                 Fr2p =M LP (max Fri ),                   (1)        plane with the camera intrinsic matrix. According to the
+                                  i=1
+                                                                     correspondence, we obtain pairs of appearance and geome-
+where Fri is the ith nearest pixel of RGB feature and Fr2p           try features and concatenate them together to form the ex-
+the integrated one. We then concatenate the integrated ap-           tracted dense RGBD feature. These features are then fed
+pearance feature Fr2p with the point feature Fpoint and use          into an instance semantic segmentation module and a 3D
+shared MLP to obtained the fused point feature:                      keypoint detection module for object pose estimation in the
+                                                                     next step.
+             Ff usedp =M LP (Fpoint ⊕ Fr2p ),             (2)
+                                                                     3.3. 3D Keypoint-based 6D Pose Estimation
+where ⊕ is the concatenate operation.                                   Recently, the PVN3D [17] work by He et al. opens up
+    One thing to mention is that in the flow of the appearance       new opportunities for using 3D keypoints to estimate object
+feature encoding, the height and width of the RGB feature            pose. In this work, we follow their 3D keypoint formulation
+maps get smaller when the network goes deeper. There-                but further improve the 3D keypoint selection algorithm to
+fore, we need to maintain a corresponding XYZ map so that            fully leverage the texture and geometry information of ob-
+each pixel of feature can find its 3D coordinate. Since the          jects. Specifically, we first detect the per-object selected 3D
+decreased size of the feature map is generated by convolu-           keypoints in the scene and then utilize a least-squares fitting
+tion kernel scanning through the original feature map with           algorithm to recover the pose parameters.
+stride, the centers of kernels become new coordinates of the            Per-object 3D keypoint detection So far we have ob-
+feature maps. One simple way is to apply the same size               tained the dense RGBD embeddings. We then follow
+
+                                                                 4
+PVN3D [17] and obtain the per-object 3D keypoints by
+adding an instance semantic segmentation module to distin-
+guish different object instances and a keypoint voting mod-
+ule to recover 3D keypoints. The instance semantic segmen-
+tation module consists of a semantic segmentation module
+and a center point voting module, where the former one pre-
+dicts per-point semantic labels, and the latter one learns the
+per-point offset to object centers for distinguishment of dif-
+ferent instances. For each object instance, the keypoint vot-
+ing module learns the point-wise offsets to the selected key-
+points that vote for 3D keypoint within a MeanShift [10]
+clustering manners.
+    Keypoint selection Previous works [47, 17] select key-
+points from the target object surface using the Farthest Point
+Sampling (FPS) algorithm. Specifically, they maintain a
+keypoint set initialized by a random point on the object sur-
+face and iteratively add other points that are farthest to those
+                                                                       Figure 3: Performance of different approaches under in-
+within the set until N points are obtained. In this way, the
+                                                                       creasing levels of occlusion on the YCB-Video dataset.
+selected keypoints spread on the object surface and stabilize
+the following pose estimation procedure [47, 17]. However,
+since the algorithm only takes the Euclidean distance into                 LineMOD [19] is a dataset with 13 videos of 13 low-
+account, the selected points may appear in non-salient re-             textured objects. The texture-less objects, cluttered scenes,
+gions, such as flat planes without distinctive texture. These          and varying lighting make this dataset challenge. We
+points are hard to detect and the accuracy of the estimated            split the training and testing set following previous works
+pose decrease. To fully leverage the texture and geometry              [69, 47] and generate synthesis images for training follow-
+information of objects, we propose a simple but effective              ing [47, 17].
+3D keypoint selection algorithm, named SIFT-FPS. Specifi-                  Occlusion LINEMOD [3] was selected and annotated
+cally, we use the SIFT [40] algorithm to detect 2D keypoints           from the LineMOD datasets. Each scene in this dataset con-
+that are distinctive in texture images and then lift them to           sists of multi annotated objects, which are heavily occluded.
+3D. The FPS algorithm is then applied for the selection of             The heavily occluded objects make this dataset challenge.
+top N keypoints among them. In this way, the selected key-
+points not only distribute evenly on the object surface but            4.2. Evaluation Metrics
+are also distinctive in texture and easy to detect.                       We use the average distance metrics ADD and ADD-S
+    Least-Squares Fitting Given the selected 3D keypoints              for evaluation. For asymmetric objects, the ADD metric
+in the object coordinates system {pi }N    i=1 , and the corre-        calculate the point-pair average distance between objects
+sponding 3D keypoints in the camera coordinated system                 vertexes transformed by the predicted and the ground truth
+{p∗i }N
+      i=1 . The Least-Squares Fitting [1] algorithm calculate          pose, defined as follows:
+the pose parameters R and T by minimizing the squared
+loss:                                                                                   1 X
+                                                                              ADD =           ||(Rv + T ) − (R∗ v + T ∗ )||.  (6)
+                       N                                                               m
+                      X                                                                   v∈O
+              Llsf =      ||p∗i − (R · pi + T )||2 .         (5)
+                     i=1                                               where v denotes a vertex in object O, R, T the predicted
+                                                                       pose and R∗ , T ∗ the ground truth. For symmetric objects,
+                                                                       the ADD-S based on the closest point distance is applied:
+4. Experiments
+                                                                                     1 X
+4.1. Benchmark Datasets                                                  ADD-S =              min ||(Rv1 + T ) − (R∗ v2 + T ∗ )||.
+                                                                                     m        v2 ∈O
+                                                                                        v1 ∈O
+   We evaluate our method on three benchmark datasets.                                                                           (7)
+   YCB-Video [5] contains 92 RGBD videos that capture                  In the YCB-Video dataset, we follows previous methods
+scenes of 21 selected YCB objects. We followed previous                [69, 66, 17] and report the area under the accuracy-threshold
+works [69, 66, 17] to split the training and testing set. Syn-         curve obtained by varying the distance threshold (ADD-
+thetic images were also taken for training as in [69] and the          S and ADD(S) AUC). In the LineMOD and Occlusion
+hole completion algorithm [30] is applied for hole filling for         LineMOD datasets, we report the accuracy of distance less
+depth images as in [17].                                               than 10% of the objects diameter (ADD-0.1d) as in [20, 47].
+
+                                                                   5
+                                 PoseCNN [69]        PointFusion [70]            DCF [35]          DF (per-pixel) [66]    PVN3D [17]      Our FFB6D
+     Object                    ADDS       ADD(S)     ADDS      ADD(S)          ADDs       ADD(S)   ADDS       ADD(S)     ADDS   ADD(S)   ADDS   ADD(S)
+     002 master chef can         83.9      50.2      90.9        -             90.9        74.6     95.3       70.7      96.0    80.5    96.3    80.6
+     003 cracker box             76.9      53.1      80.5        -             87.1        79.3     92.5       86.9      96.1    94.8    96.3    94.6
+     004 sugar box               84.2      68.4      90.4        -             94.3        84.2     95.1       90.8      97.4    96.3    97.6    96.6
+     005 tomato soup can         81.0      66.2      91.9        -             90.5        79.8     93.8       84.7      96.2    88.5    95.6    89.6
+     006 mustard bottle          90.4      81.0      88.5        -             90.6        83.5     95.8       90.9      97.5    96.2    97.8    97.0
+     007 tuna fish can           88.0      70.7      93.8        -             91.7        73.8     95.7       79.6      96.0    89.3    96.8    88.9
+     008 pudding box             79.1      62.7      87.5        -             89.3        84.1     94.3       89.3      97.1    95.7    97.1    94.6
+     009 gelatin box             87.2      75.2      95.0        -             92.9        89.5     97.2       95.8      97.7    96.1    98.1    96.9
+     010 potted meat can         78.5      59.5      86.4        -             83.2        74.6     89.3       79.6      93.3    88.6    94.7    88.1
+     011 banana                  86.0      72.3      84.7        -             84.8        71.0     90.0       76.7      96.6    93.7    97.2    94.9
+     019 pitcher base            77.0      53.3      85.5        -             89.5        80.3     93.6       87.1      97.4    96.5    97.6    96.9
+     021 bleach cleanser         71.6      50.3      81.0        -             88.4        79.8     94.4       87.5      96.0    93.2    96.8    94.8
+     024 bowl                    69.6      69.6      75.7       75.7           80.3        80.3     86.0       86.0      90.2    90.2    96.3    96.3
+     025 mug                     78.2      58.5      94.2        -             90.7        76.6     95.3       83.8      97.6    95.4    97.3    94.2
+     035 power drill             72.7      55.3      71.5        -             87.4        78.4     92.1       83.7      96.7    95.1    97.2    95.9
+     036 wood block              64.3      64.3      68.1       68.1           84.2        84.2     89.5       89.5      90.4    90.4    92.6    92.6
+     037 scissors                56.9      35.8      76.7        -             84.2        70.3     90.1       77.4      96.7    92.7    97.7    95.7
+     040 large marker            71.7      58.3      87.9        -             89.5        81.0     95.1       89.1      96.7    91.8    96.6    89.1
+     051 large clamp             50.2      50.2      65.9       65.9           63.6        63.6     71.5       71.5      93.6    93.6    96.8    96.8
+     052 extra large clamp       44.1      44.1      60.4       60.4           64.4        64.4     70.2       70.2      88.4    88.4    96.0    96.0
+     061 foam brick              88.0      88.0      91.8       91.8           83.1        83.1     92.2       92.2      96.8    96.8    97.3    97.3
+     ALL                         75.8      59.9      83.9        -             85.7        77.9     91.2       82.9      95.5    91.8    96.6    92.7
+
+Table 1: Quantitative evaluation of 6D Pose without iterative refinement on the YCB-Video Dataset. The ADD-S [69] and
+ADD(S) [20] AUC are reported. Symmetric objects are in bold. DF (per-pixel) means DenseFusion (per-pixel).
+
+              PCNN+ICP     DF(iter.)    MoreFusion   PVN3D+ICP FFB6D+ICP                  mized by L1 loss as in [17]. To jointly optimize the three
+ ADD-S          93.0         93.2         95.7         96.1             97.0
+                                                                                          tasks, a multi-task loss with the weighted sum of them is
+ ADD(S)         85.4         86.1         91.0         92.3             93.1
+                                                                                          applied following [17].
+Table 2: Quantitative evaluation of 6D Pose with itera-                                      SIFT-FPS keypoint selection algorithm. We put the
+tive refinement on the YCB-Video Dataset (ADD-S [69]                                      target object at the center of a sphere and sample viewpoints
+and ADD(S) AUC [20]). Baselines: PoseCNN+ICP [69],                                        of the camera on the sphere equidistantly. RGBD images
+DF(iter.) [66], MoreFusion [65], PVN3D+ICP [17].                                          with camera poses are obtained by render engines. We then
+                                                                                          detect 2D keypoints from RGB images with SIFT. These 2D
+                                                                                          keypoints are lifted to 3D and transformed back to the object
+                                                                                          coordinates system. Finally, an FPS algorithm is applied to
+4.3. Training and Implementation
+                                                                                          select N target keypoints out of them.
+    Network architecture. We apply ImageNet [11] pre-
+trained ResNet34 [16] as encoder of RGB images, followed                                  4.4. Evaluation on Three Benchmark Datasets.
+by a PSPNet [72] as decoder. For point cloud feature extrac-                                  We evaluate the proposed models on the YCB-Video, the
+tion, we randomly sample 12288 points from depth images                                   LineMOD, and the Occlusion LineMOD datasets.
+following [17] and applied RandLA-Net [24] for represen-                                      Evaluation on the YCB-Video dataset. Table 1 shows
+tation learning. In each encoding and decoding layers of the                              the quantitative evaluation results of the proposed FFB6D
+two networks, max pooling and shared MLPs are applied to                                  on the YCB-Video dataset. We compare it with other sin-
+build bidirectional fusion modules. After the process of the                              gle view methods without iterative refinement. FFB6D ad-
+full flow bidirectional fusion network, each point has a fea-                             vances state-of-the-art results by 1.1% on the ADD-S met-
+ture fi ∈ RC of C dimension. These dense RGBD features                                    ric and 1.0% on the ADD(S) metric. Equipped with ex-
+are then fed into the instance semantic segmentation and the                              tra iterative refinement, our approach also achieves the best
+keypoint offset learning modules consist of shared MLPs.                                  performance, demonstrated in Table 2. Note that the pro-
+    Optimization regularization. The semantic segmen-                                     posed FFB6D without any iterative refinement even outper-
+tation branch is supervised by Focal Loss [37]. The cen-                                  forms state-of-the-arts that require time-consuming post-
+ter point voting and 3D keypoints voting modules are opti-                                refinement procedures. Qualitative results are reported in
+
+                                                                                      6
+                                               RGB                                                     RGB-D
+                       PoseCNN        PVNet[47]   CDPN[34]       DPOD[71]     Point-      Dense-        G2L-     PVN3D[17]      Our
+                        DeepIM                                              Fusion[70]   Fusion[66]    Net[7]                  FFB6D
+                        [69, 33]
+            MEAN          88.6          86.3          89.9          95.2        73.7        94.3         98.7      99.4          99.7
+
+               Table 3: Quantitative evaluation of 6D pose on the LineMOD dataset (ADD-0.1d [20] metrics).
+
+ Method      PoseCNN      Oberweger     Hu et al.    Pix2Pose     PVNet                      Fusion Direction            Pose Result
+               [69]         [44]          [26]         [46]        [47]                     P2R            R2P     ADD-S          ADD(S)
+ ADD-0.1d      24.9         27.0          27.0         32.0        40.8                                             91.9             87.5
+ Method       DPOD         Hu et        HybridPose   PVN3D         Our                       √
+                                                                                                                    95.8             91.1
+               [71]        al.[25]        [56]         [17]       FFB6D                                    √
+                                                                                                                    94.5             90.6
+ ADD-0.1d      47.3         43.3          47.5         63.2        66.2                      √             √
+                                                                                                                    96.6             92.7
+
+Table 4: Quantitative evaluation of 6D pose (ADD-0.1d) on                       Table 6: Effect of fusion direction on the YCB-Video
+the Occlusion-LineMOD dataset.                                                  dataset. P2R means fusion from point cloud embeddings
+                                                                                to RGB embeddings, and R2P means fusion from RGB em-
+              Fusion Stage                            Pose Result
+      FE          FD               DF           ADD-S          ADD(S)
+                                                                                beddings to point cloud embeddings.
+                                                 91.9             87.5
+      √
+                                                 96.2             92.2
+                   √
+                                                 93.0             89.2
+                                   √
+                                                 94.0             90.8
+                                                                                or on the final feature maps, can all boost the performance.
+      √            √                                                            Among the three stages, fusion on the encoding stages ob-
+                                                 96.6             92.7
+      √            √               √
+                                                 96.4             92.6          tained the highest improvement. We think that’s because the
+                                                                                extracted local texture and geometric information are shared
+Table 5: Effect of fusion stages on the YCB-Video dataset.                      through the fusion bridge on the early encoding stage, and
+FE: fusion during encoding; FD: fusion during decoding;                         more global features are shared when the network goes
+DF: Dense Fusion on the two final feature maps.                                 deeper. Also, adding fusion modules in full flow of the
+                                                                                network, saying that on both the encoding and decoding
+                                                                                stages, obtains the highest performance. While adding ex-
+the supplementary material.                                                     tra DenseFusion behind full flow fusion obtains no perfor-
+   Robustness towards occlusion. We follow [66, 17] to                          mance gain as the two embeddings have been fully fused.
+report the ADD-S less than 2cm accuracy under the growth
+                                                                                   We also ablate the fusion direction in Table 6 to vali-
+of occlusion level on the YCB-Video dataset. As is shown
+                                                                                date the help of bidirectional fusion. Compared with no
+in Figure 3, previous methods degrade as the occlusion in-
+                                                                                fusion, both the fusion from RGB to point cloud and the in-
+crease. In contrast, FFB6D didn’t suffer from a drop in
+                                                                                verse way facilitate better representation learning. Combin-
+performance. We think our full flow bidirectional fusion
+                                                                                ing the two obtains the best results. On the one hand, from
+mechanism makes full use of the texture and geometry in-
+                                                                                the view of PCN, we think the rich textures information
+formation in the captured data and enables our approach to
+                                                                                obtained from high-resolution RGB images helps semantic
+locate 3D keypoints even in highly occluded scenes.
+                                                                                recognition. In addition, the high-resolution RGB features
+   Evaluation on the LineMOD dataset & Occlusion                                provide rich information for blind regions of depth sensors
+LineMOD dataset. The proposed FFB6D outperforms the                             caused by reflective surfaces. It serves as a completion to
+state-of-the-art on the LineMOD dataset, presented in Table                     point cloud and improve pose accuracy, as shown in Fig-
+10. We also evaluate FFB6D on the Occlusion LineMOD                             ure 4(a). On the one hand, geometry information extracted
+dataset, shown in Table 11. In the table, our FFB6D with-                       from point cloud helps the RGB branch by distinguishing
+out iterative refinement advances state-of-the-art by 4.7%,                     foreground objects from the background that are in similar
+further confirming its robustness towards occlusion.                            colors. Moreover, the shape size information extracted from
+                                                                                point clouds helps divide objects with a similar appearance
+4.5. Ablation Study
+                                                                                but in a different size, as is shown in Figure 4(b).
+   In this subsection, we present extensive ablation studies                       Effect of representation learning frameworks. We ex-
+on our design choices and discuss their effect.                                 plore the effect of different representation learning frame-
+   Effect of full flow bidirectional fusion. To validate                        works for the two modalities of data in this part. The result
+that building fusion modules between the two modality net-                      is presented in Table 7. We find that neither concatenating
+works in full flow help, we ablate fusion stages in Table                       the XYZ map as extra information to CNN (CNN-R⊕D)
+5. Compared to the mechanism without fusion, adding fu-                         nor adding RGB values as extra inputs to the PCN (PCN-
+sion modules either on the encoding stage, decoding stage,                      R⊕D) achieves satisfactory performance. Using two CNNs
+
+                                                                            7
+                RGB                                    PVN3D                                                                                   Large clamp                       PVN3D
+
+               Depth                                 Our FFB6D                                           RGB Scene                           Extra-large clamp                  Our FFB6D
+
+(a) Effect of pixel-to-point fusion from image features to point cloud             (b) Effect of point-to-pixel fusion from point cloud features to image features. The point-to-pixel fusion provides
+features. The pixel-to-point fusion provides a vision of reflective surfaces       geometry information from PCN on point cloud to help distinguish objects with similar appearance during appearance
+from CNN on RGB to ease point cloud reasoning.                                     representation learning.
+
+             Figure 4: Effect of full flow bidirectional fusion, compared to PVN3D [17] with DenseFusion architecture.
+
+                        CNN-R⊕D                 PCN-R⊕D                 CNN-R+CNN-D                                                                          Run-time (ms/frame)
+                                                                                                                             Parameters
+     ADD-S                 91.0                    90.9                     92.1                                                                   NF                PE                All
+     ADD(S)                85.5                    81.2                     87.2                          PVN3D[17]            39.2M               170               20                190
+                       PCN-R+PCN-D             CNN-R+3DC-D              CNN-R+PCN-D                       Our FFB6D            33.8M               57                18                 75
+     ADD-S                 91.8                    94.9                     96.6
+     ADD(S)                84.3                    90.1                     92.7                     Table 9: Model parameters and run-time breakdown on the
+                                                                                                     LineMOD dataset. NF: Network Forward; PE: Pose Esti-
+Table 7: Effect of representation learning framework on the
+                                                                                                     mation. Our FFB6D with fewer parameters is 2.5x faster.
+two modalities of data. CNN: 2D Convolution Neural Net-
+work; PCN: point cloud network; 3DC: 3D ConvNet; R:
+RGB images; D: XYZ maps for CNN, point clouds for PCN
+                                                                                                     stridden convolution kernels. To maintain the correspond-
+and voxelized point clouds for 3D ConvNet.
+                                                                                                     ing XYZ maps, we first scale it down with the same size of
+                                                                                                     mean kernels and got 96.3 ADD-S AUC. However, simply
+                        FPS4         S-F4        FPS8         S-F8        FPS12   S-F12
+                                                                                                     resize the XYZ map with the nearest interpolation got 96.6.
+   KP err. (cm)          1.3          1.2         1.4          1.2          1.6    1.3
+   ADD-S                95.9         96.4        96.1         96.6         96.0    96.5              We find the average operation produces noise points on the
+   ADD(S)               92.0         92.4        92.3         92.7         92.0    92.6              boundary and decrease the performance.
+                                                                                                         Model parameters and time efficiency. In Table 9, we
+Table 8: Effect of keypoint selection algorithm. S-F means                                           report the parameters and run-time breakdown of FFB6D.
+the proposed SIFT-FPS algorithm.                                                                     Compared to PVN3D [17], which obtained the fused RGBD
+                                                                                                     feature by dense fusion modules [66] in the final layers, our
+                                                                                                     full flow bidirectional fusion network achieve better perfor-
+(CNN-R+CNN-D) or two PCNs (PCN-R+PCN-D) with full                                                    mance with fewer parameters and is 2.5 times faster.
+flow bidirectional fusion modules get better but are still far
+from satisfactory. In contrast, applying CNN on the RGB
+image and PCN on the point cloud (CNN-R+PCN-D) gets                                                  5. Conclusion
+the best performance. We think that the grid-like image data                                            We propose a novel full flow bidirectional fusion net-
+is discrete, on which the regular convolution kernel fits bet-                                       work for representation learning from a single RGBD im-
+ter than continuous PCN. While the geometric information                                             age, which extract rich appearance and geometry informa-
+residing in the depth map is defined in a continuous vector                                          tion in the scene for pose estimation. Besides, we intro-
+space, and thus PCNs can learn better representation.                                                duce a simple but effective SIFT-FPS keypoint selection al-
+    Effect of 3D keypoints selection algorithm. In Table                                             gorithms that leverage texture and geometry information of
+8, we study the effect of different keypoint selection algo-                                         objects to simplify keypoint localization for precise pose
+rithms. Compared with FPS that only considers the mutual                                             estimation. Our approach outperforms all previous ap-
+distance between keypoints, our SIFT-FPS algorithm taking                                            proaches in several benchmark datasets by remarkable mar-
+both object texture and geometry information into account                                            gins. Moreover, we believe the proposed full flow bidirec-
+is easier to locate. Therefore, the predicted keypoint error                                         tional fusion network can generalize to more applications
+is smaller and the estimated poses are more accurate.                                                built on RGBD images, such as 3D object detection, 3D in-
+    Effect of the downsample strategy of the assisting                                               stance semantic segmentation and salient object detection
+XYZ map. The size of RGB feature maps are shrunk by                                                  etc. and expect to see more future research along this line.
+
+                                                                                                8
+A. Appendix                                                        to generate each fused point feature. Meanwhile, we set
+                                                                   Kp2r = 1 and get the fused appearance features similarly
+A.1. Details of the Network Architecture                           in each point-to-pixel fusion module.
+   Figure 5 shows the detailed architecture of the proposed            Prediction Headers. Three headers are added after the
+FFB6D. We applied ImageNet [11] pre-trained ResNet34               extracted dense RGBD features to predict the semantic la-
+[16] and PSPNet [72] as encoder and decoder of the input           bel, center point offset as wel as the 3D keytpoints offsets
+RGB image. Meanwhile, a RandLA-Net [24] is applied                 of each point. These headers consists of shared MLPs, de-
+for point cloud representation learning. On each encod-            noted as M LP [cr +cp , c1 , c2 , ..., ck ], where cr and cp repre-
+ing and decoding layer of the two networks, point-to-pixel         sent the channel size of extracted appearance and geometry
+and pixel-to-point fusion modules are added for informa-           features respectively, and ci the output channel size of the
+tion communication. Finally, the extracted dense appear-           i-th layer in the MLP. Specifically, the semantic segmenta-
+ance and geometry features are concatenated and fed into           tion module consists of M LP [cr + cp , 128, 128, 128, ncls ],
+the semantic segmentation, center point voting, and 3D key-        the center offset learning module comprises M LP [cr +
+points voting modules for pose estimation. Details of each         cp , 128, 128, 128, 3], and the 3D keypoints offset module is
+part are as follows:                                               composed of M LP [cr + cp , 128, 128, 128, nkps ∗ 3], where
+   Network Input. The input of the convolution neural net-         ncls denotes number of object classes and nkps means the
+work (CNN) branch is a full scene image with a size of             number of keypoints of each object.
+H ×W ×3, where H is the height of the RGB image, W the                 Pose Estimation Modules. Given the predicted seman-
+width, and 3 the three channels of color information (RGB).        tic label and center point offset of each point in the scene,
+For the point cloud learning branch, the input is a randomly       a MeanShift [10] clustering algorithm is applied to distin-
+subsampled point cloud from the scene depth image, with            guish different object instances with the same semantic.
+a size of N × Cin , where N set to 12288 is the number             Then, for each instance, each point within it votes for its
+of sampled points, and Cin the input coordinate, color and         3D keypoint with the MeanShift [10] algorithm. Finally,
+normal information of each point (x-y-z-R-G-B-nx-ny-nz).           a least-squares fitting algorithm is applied to recover the
+   Encoding Layers. We utilize ResNet34 [16] as the en-            object pose parameters according to the detected 3D key-
+coder of RGB images, which consists of five convolution            points.
+layers to reduce the size of feature maps and increase the
+number of feature channels. The Pyramid Pooling Modules            A.2. Implementation: Different Representation
+(PPM) from PSPNet [72] is also applied in the last encoding             Learning Frameworks
+layer. Meanwhile, in the point cloud network branch, after             In this section, we demonstrate the implementation de-
+being processed by a fully connected layer, the point fea-         tails of different representation learning frameworks in Ta-
+tures are fed into four encoding layers of RandLA-Net [24]         ble 4. To implement CNN-R⊕D, we lift each pixel in
+for feature encoding, each of which consists of a local fea-       the depth image to its corresponding 3D point to get the
+ture aggregation module and a random sampling operation            XYZ map as well as the normal map. We then concate-
+designed in the work [24].                                         nate them with the RGB map and feed it into a ResNet34-
+   Decoding Layers. In the decoding stage, three up-               PSPNet encoding-decoding network for feature extraction
+sampling modules and a final convolution layer from PSP-           of each point (pixel). For PCN-R⊕D, we append RGB val-
+Net are used for appearance feature decoding. Meanwhile,           ues of each point to its 3D coordinate as well as its nor-
+in the point cloud network branch, four decoding layers            mal vector and then utilize the RandLA-Net for representa-
+from RandLA-Net are utilized as point cloud features de-           tion learning. The CNN-R+CNN-D utilizes two ResNet34-
+coders, which consists of the random sampling operations           PSPNet networks for feature extraction from the RGB im-
+and local feature aggregation modules designed in [24].            age and the XYZ and normal maps respectively. Bidirec-
+   Bidirectional Fusion Modules. On each encoding and              tional fusion modules (Section 3.2) are added to each en-
+decoding stage, point-to-pixel and pixel-to-point fusion           coding and decoding layer. For PCN-R+PCN-D, we lever-
+modules (Section 3.2) are added for bidirectional informa-         age one RandLA-Net to extract features from the RGB
+tion communication. For each pixel-to-point fusion mod-            value of each point and another one for representation learn-
+ule, we set Kr2p = 16 and aggregate 16 nearest pixel               ing of the 3D coordinate and the normal vector of each
+of appearance features through a max-pooling and a sin-            point. In the network flow, bidirectional fusion modules
+gle layer shared MLP, M LP [cr , cp ], where cr denotes the        are added to each layer for information communication
+channel size of RGB features and cp the channel size of cor-       as well. To implement CNN-R+3DC-D, we replace the
+responding point features. The aggregated pixels of appear-        RandLA-Net with a 3D convolution neural network. In the
+ance features are then concatenated with the corresponding         encoding stages, the voxel size decreases from 323 to 43
+point features and map by a shared MLP, M LP [2 ∗ cp , cp ]        (323 → 163 → 83 → 43 ) and the feature dimensions in-
+
+                                                               9
+                           Input RGB Image                                                                             Input Point Cloud
+                               (H, W, 3)                                                                                    (N, Cin)
+
+                                         ConvL                                                                                    FC
+                               (H//4, W//4, 64)                                                                              (N, 8)
+
+                                                      ConvL                                                 LFA & RS
+                                                                         P2RF          R2PF
+
+                              (H//4, W//4, 64)                                                                              (N//4, 64)
+
+                                                      ConvL                                                 LFA & RS
+                                                                        P2RF           R2PF
+
+                              (H//8, W//8, 128)                                                                            (N//16, 128)
+
+                                                      ConvL                                                 LFA & RS
+                                                                        P2RF           R2PF
+
+                              (H//8, W//8, 512)                                                                            (N//64, 256)
+
+                                                   ConvL & PPM                                              LFA & RS
+                                                                        P2RF           R2PF
+
+                              (H//8,W//8,1024)                                                                            (N//256, 512)
+
+                                                      PUP                                                 US & MLP
+                                                                        P2RF           R2PF
+
+                              (H//4, W//4, 256)                                                                            (N//64, 256)
+
+                                                      PUP                                                 US & MLP
+                                                                        P2RF           R2PF
+
+                               (H//2, W//2, 64)                                                                            (N//16, 128)
+
+                                                      PUP                                                 US & MLP
+                                                                        P2RF           R2PF
+
+                                 (H, W, 64)                                                                                 (N//4, 64)
+                                        Conv2D                                                                                     US & MLP
+                                 (H, W, 64)                                                                                 (N, 64)
+
+                                                                                     Gathering & Concatenation
+
+                                                                                (N, 128)
+
+                                         MLPs                                        MLPs                                          MLPs
+                             Semantic Labels                            Center Point Offsets                            3D Keypoint Offsets
+
+                                                              Voting & Clustering
+                                              Instance Semantic Segmentation
+
+                                                                                    Voting & Clustering
+                                                                      Per-Object 3D Keypoints
+                                                                                    Least-Squares Fitting
+                                                                        6D Pose Parameters
+
+Figure 5: The detailed architecture of our FFB6D. For the convolution neural network (CNN) branch on the RGB image,
+we utilize ResNet34 [16] and PSPNet [72] as encoder and decoder. ConvL: Convolution Layers of ResNet34, PPM: Pyramid
+Pooling Modules of PSPNet, PUP: PSPNet Up-sampling, Conv2D: 2D convolution layer. For the point cloud network
+(PCN) branch on the point cloud, we apply RandLA-Net [24] for feature extraction. FC: Fully Connected layer, LFA: Local
+Feature Aggregation, RS: Random Sampling, MLP: shared Multi-Layer Perceptron, US: Up-sampling. In the flow of the two
+networks, point-to-pixel fusion modules, P2RF, and pixel-to-point fusion modules, R2PF consists of max pooling and shared
+MLPs are added. The extracted features from the two networks are then concatenated and fed into the following semantic
+segmentation, center point voting and 3D keypoints voting modules [17] composed by shared MLPs. A clustering algorithm
+is then applied to distinguish different instances with the same semantic labels and points on the same instance vote for their
+target keypoints. With detected 3D keypoints, a least-squares fitting algorithm is applied to recover the pose parameters.
+
+                                                                                    10
+                                            RGB                                                               RGB-D
+                      PoseCNN      PVNet[47]   CDPN[34]        DPOD[71]         Point-       Dense-            G2L-      PVN3D[17]     Our
+                       DeepIM                                                 Fusion[70]    Fusion[66]        Net[7]                  FFB6D
+                       [69, 33]
+        ape              77.0         43.6          64.4         87.7            70.4           92.3          96.8           97.3     98.4
+        benchvise        97.5         99.9          97.8         98.5            80.7           93.2          96.1           99.7     100.0
+        camera           93.5         86.9          91.7         96.1            60.8           94.4          98.2           99.6     99.9
+        can              96.5         95.5          95.9         99.7            61.1           93.1          98.0           99.5     99.8
+        cat              82.1         79.3          83.8         94.7            79.1           96.5          99.2           99.8     99.9
+        driller          95.0         96.4          96.2         98.8            47.3           87.0          99.8           99.3     100.0
+        duck             77.7         52.6          66.8         86.3            63.0           92.3          97.7           98.2     98.4
+        eggbox           97.1         99.2          99.7         99.9            99.9           99.8          100.0          99.8     100.0
+        glue             99.4         95.7          99.6         96.8            99.3           100.0         100.0          100.0    100.0
+        holepuncher      52.8         82.0          85.8         86.9            71.8           92.1          99.0           99.9     99.8
+        iron             98.3         98.9          97.9         100.0           83.2           97.0          99.3           99.7     99.9
+        lamp             97.5         99.3          97.9         96.8            62.3           95.3          99.5           99.8     99.9
+        phone            87.7         92.4          90.8         94.7            78.8           92.8          98.9           99.5     99.7
+        MEAN             88.6         86.3          89.9         95.2            73.7           94.3          98.7           99.4     99.7
+
+Table 10: Quantitative evaluation on the LineMOD dataset. The ADD-0.1d [20] metric is reported and symmetric objects are
+in bold.
+
+        Method        PoseCNN     Oberweger   Hu et al.    Pix2Pose      PVNet          DPOD        Hu et       HybridPose    PVN3D    Our
+                        [69]        [44]       [26]          [46]         [47]           [71]       al.[25]       [56]         [17]   FFB6D
+        ape              9.6        12.1       17.6          22.0         15.8             -         19.2         20.9         33.9    47.2
+        can             45.2        39.9       53.9          44.7         63.3             -         65.1         75.3         88.6    85.2
+        cat              0.9         8.2        3.3          22.7         16.7             -         18.9         24.9         39.1    45.7
+        driller         41.4        45.2       62.4          44.7         65.7             -         69.0         70.2         78.4    81.4
+        duck            19.6        17.2       19.2          15.0         25.2             -         25.3         27.9         41.9    53.9
+        eggbox          22.0        22.1       25.9          25.2         50.2             -         52.0         52.4         80.9    70.2
+        glue            38.5        35.8       39.6          32.4         49.6             -         51.4         53.8         68.1    60.1
+        holepuncher     22.1        36.0       21.3          49.5         39.7             -         45.6         54.2         74.7    85.9
+        MEAN            24.9        27.0       27.0          32.0         40.8           47.3        43.3         47.5         63.2    66.2
+
+Table 11: Quantitative evaluation on the Occlusion-LineMOD dataset. The ADD-0.1d [20] metric is reported and symmetric
+objects are in bold.
+
+creases from 32 to 256 (32 → 64 → 128 → 256). In the                           A.3.3       Visualization on predicted pose on the YCB-
+decoding stage, the voxel size increases and feature dimen-                                Video Dataset.
+sions decrease inversely. Finally, the geometry feature of
+each point is obtained within a trilinear interpolation man-                   We provide some qualitative results on the YCB-Video
+ner, as in PVCNN[39], which is then concatenated with the                      dataset in Figure 6.
+appearance feature from CNN.
+                                                                               References
+                                                                                 [1] K Somani Arun, Thomas S Huang, and Steven D Blostein.
+A.3. More Results                                                                    Least-squares fitting of two 3-d point sets. IEEE Transac-
+                                                                                     tions on pattern analysis and machine intelligence, (5):698–
+A.3.1   Quantitative result on the LineMOD dataset.                                  700, 1987. 5
+                                                                                 [2] Eric Brachmann, Alexander Krull, Frank Michel, Stefan
+More results of 6D pose estimation on the LineMOD dataset                            Gumhold, Jamie Shotton, and Carsten Rother. Learning
+are shown in Table 10.                                                               6d object pose estimation using 3d object coordinates. In
+                                                                                     European conference on computer vision, pages 536–551.
+                                                                                     Springer, 2014. 2
+                                                                                 [3] Eric Brachmann, Alexander Krull, Frank Michel, Stefan
+A.3.2   Quantitative result on the Occlusion-LineMOD                                 Gumhold, Jamie Shotton, and Carsten Rother. Learning
+                                                                                     6d object pose estimation using 3d object coordinates. In
+        dataset.
+                                                                                     European conference on computer vision, pages 536–551.
+                                                                                     Springer, 2014. 5
+We report more results on the Occlusion-LineMOD dataset                          [4] Ming Cai and Ian Reid. Reconstruct locally, localize glob-
+in Table 11. We follow the state-of-the-art to train our                             ally: A model free method for object pose estimation. In
+model on the LineMOD dataset and only use this dataset                               Proceedings of the IEEE/CVF Conference on Computer Vi-
+for testing.                                                                         sion and Pattern Recognition, pages 3153–3163, 2020. 2
+
+                                                                         11
+                                                           Ground Truth
+
+                                                              PVN3D
+
+                                                            Our FFB6D
+
+Figure 6: Qualitative results of 6D pose on the YCB-Video dataset. Objects in bounding boxes show the pose that we
+outperform the state-of-the-art significantly. Object vertexes in the object coordinate system are transformed by the ground
+truth or predicted pose to the camera coordinate system and then projected to the image by the camera intrinsic matrix.
+Compared to PVN3D [17] with the DenseFusion [66] architecture, our FFB6D is more robust towards occlusion and objects
+with similar appearance or reflective surfaces, which are quite challenging for either isolated CNN or point cloud network
+feature extraction.
+
+ [5] Berk Calli, Arjun Singh, Aaron Walsman, Siddhartha Srini-           [11] Jia Deng, Wei Dong, Richard Socher, Li-Jia Li, Kai Li,
+     vasa, Pieter Abbeel, and Aaron M Dollar. The ycb object                  and Li Fei-Fei. Imagenet: A large-scale hierarchical image
+     and model set: Towards common benchmarks for manipula-                   database. In 2009 IEEE conference on computer vision and
+     tion research. In 2015 international conference on advanced              pattern recognition, pages 248–255. Ieee, 2009. 6, 9
+     robotics (ICAR), pages 510–517. IEEE, 2015. 1, 5                    [12] Andreas Doumanoglou, Rigas Kouskouridas, Sotiris Malas-
+ [6] Dengsheng Chen, Jun Li, Zheng Wang, and Kai Xu. Learn-                   siotis, and Tae-Kyun Kim. Recovering 6d object pose and
+     ing canonical shape space for category-level 6d object pose              predicting next-best-view in the crowd. In Proceedings of the
+     and size estimation. In Proceedings of the IEEE/CVF Con-                 IEEE Conference on Computer Vision and Pattern Recogni-
+     ference on Computer Vision and Pattern Recognition, pages                tion, pages 3583–3592, 2016. 2
+     11973–11982, 2020. 2                                                [13] Andreas Geiger, Philip Lenz, and Raquel Urtasun. Are we
+ [7] Wei Chen, Xi Jia, Hyung Jin Chang, Jinming Duan, and Ales                ready for autonomous driving? the kitti vision benchmark
+     Leonardis. G2l-net: Global to local network for real-time 6d             suite. In 2012 IEEE Conference on Computer Vision and
+     pose estimation with embedding vector features. In Proceed-              Pattern Recognition, pages 3354–3361. IEEE, 2012. 1
+     ings of the IEEE/CVF Conference on Computer Vision and              [14] Daniel Glasner, Meirav Galun, Sharon Alpert, Ronen Basri,
+     Pattern Recognition, pages 4233–4242, 2020. 7, 11                        and Gregory Shakhnarovich. aware object detection and pose
+ [8] Xiaozhi Chen, Huimin Ma, Ji Wan, Bo Li, and Tian Xia.                    estimation. In 2011 International Conference on Computer
+     Multi-view 3d object detection network for autonomous                    Vision, pages 1275–1282. IEEE, 2011. 2
+     driving. In Proceedings of the IEEE Conference on Com-              [15] Chunhui Gu and Xiaofeng Ren. Discriminative mixture-of-
+     puter Vision and Pattern Recognition, pages 1907–1915,                   templates for viewpoint classification. In European Confer-
+     2017. 1                                                                  ence on Computer Vision, pages 408–421. Springer, 2010.
+ [9] Alvaro Collet, Manuel Martinez, and Siddhartha S Srinivasa.              2
+     The moped framework: Object recognition and pose estima-            [16] Kaiming He, Xiangyu Zhang, Shaoqing Ren, and Jian Sun.
+     tion for manipulation. The International Journal of Robotics             Deep residual learning for image recognition. In Proceed-
+     Research, 30(10):1284–1306, 2011. 1                                      ings of the IEEE conference on computer vision and pattern
+[10] Dorin Comaniciu and Peter Meer. Mean shift: A robust ap-                 recognition, pages 770–778, 2016. 6, 9, 10
+     proach toward feature space analysis. IEEE Transactions             [17] Yisheng He, Wei Sun, Haibin Huang, Jianran Liu, Haoqiang
+     on Pattern Analysis & Machine Intelligence, (5):603–619,                 Fan, and Jian Sun. Pvn3d: A deep point-wise 3d keypoints
+     2002. 5, 9                                                               voting network for 6dof pose estimation. In Proceedings of
+
+                                                                    12
+     the IEEE/CVF Conference on Computer Vision and Pattern                [29] Alex Kendall, Matthew Grimes, and Roberto Cipolla.
+     Recognition, pages 11632–11641, 2020. 1, 2, 4, 5, 6, 7, 8,                 Posenet: A convolutional network for real-time 6-dof cam-
+     10, 11, 12                                                                 era relocalization. In Proceedings of the IEEE international
+[18] Stefan Hinterstoisser, Cedric Cagniart, Slobodan Ilic, Peter               conference on computer vision, pages 2938–2946, 2015. 2
+     Sturm, Nassir Navab, Pascal Fua, and Vincent Lepetit. Gra-            [30] Jason Ku, Ali Harakeh, and Steven L Waslander. In defense
+     dient response maps for real-time detection of textureless ob-             of classical image processing: Fast depth completion on the
+     jects. IEEE Transactions on Pattern Analysis and Machine                   cpu. In 2018 15th Conference on Computer and Robot Vision
+     Intelligence, 34(5):876–888, 2011. 2                                       (CRV), pages 16–22. IEEE, 2018. 5
+[19] Stefan Hinterstoisser, Stefan Holzer, Cedric Cagniart, Slobo-         [31] Jason Ku, Melissa Mozifian, Jungwook Lee, Ali Harakeh,
+     dan Ilic, Kurt Konolige, Nassir Navab, and Vincent Lepetit.                and Steven L Waslander. Joint 3d proposal generation and
+     Multimodal templates for real-time detection of texture-less               object detection from view aggregation. In 2018 IEEE/RSJ
+     objects in heavily cluttered scenes. In 2011 international                 International Conference on Intelligent Robots and Systems
+     conference on computer vision, pages 858–865. IEEE, 2011.                  (IROS), pages 1–8. IEEE, 2018. 2
+     1, 2, 5                                                               [32] Chi Li, Jin Bai, and Gregory D Hager. A unified framework
+[20] Stefan Hinterstoisser, Vincent Lepetit, Slobodan Ilic, Ste-                for multi-view multi-class object pose estimation. In Pro-
+     fan Holzer, Gary Bradski, Kurt Konolige, and Nassir Navab.                 ceedings of the European Conference on Computer Vision
+     Model based training, detection and pose estimation of                     (ECCV), pages 254–269, 2018. 1, 2
+     texture-less 3d objects in heavily cluttered scenes. In Asian         [33] Yi Li, Gu Wang, Xiangyang Ji, Yu Xiang, and Dieter Fox.
+     conference on computer vision, pages 548–562. Springer,                    Deepim: Deep iterative matching for 6d pose estimation. In
+     2012. 2, 5, 6, 7, 11                                                       Proceedings of the European Conference on Computer Vi-
+[21] Tomas Hodan, Daniel Barath, and Jiri Matas. Epos: Estimat-                 sion (ECCV), pages 683–698, 2018. 2, 7, 11
+     ing 6d pose of objects with symmetries. In Proceedings of             [34] Zhigang Li, Gu Wang, and Xiangyang Ji.                 Cdpn:
+     the IEEE/CVF Conference on Computer Vision and Pattern                     Coordinates-based disentangled pose network for real-time
+     Recognition, pages 11703–11712, 2020. 2                                    rgb-based 6-dof object pose estimation. In Proceedings
+[22] Tomáš Hodan, Pavel Haluza, Štepán Obdržálek, Jiri Matas,             of the IEEE International Conference on Computer Vision,
+     Manolis Lourakis, and Xenophon Zabulis. T-less: An rgb-                    pages 7678–7687, 2019. 1, 2, 7, 11
+     d dataset for 6d pose estimation of texture-less objects. In
+                                                                           [35] Ming Liang, Bin Yang, Shenlong Wang, and Raquel Urtasun.
+     2017 IEEE Winter Conference on Applications of Computer
+                                                                                Deep continuous fusion for multi-sensor 3d object detection.
+     Vision (WACV), pages 880–888. IEEE, 2017. 1
+                                                                                In Proceedings of the European Conference on Computer Vi-
+[23] Tomas Hodan, Frank Michel, Eric Brachmann, Wadim Kehl,
+                                                                                sion (ECCV), pages 641–656, 2018. 2, 6
+     Anders GlentBuch, Dirk Kraft, Bertram Drost, Joel Vidal,
+                                                                           [36] Joerg Liebelt, Cordelia Schmid, and Klaus Schertler. inde-
+     Stephan Ihrke, Xenophon Zabulis, et al. Bop: Benchmark
+                                                                                pendent object class detection using 3d feature maps. In 2008
+     for 6d object pose estimation. In Proceedings of the Euro-
+                                                                                IEEE Conference on Computer Vision and Pattern Recogni-
+     pean Conference on Computer Vision (ECCV), pages 19–34,
+                                                                                tion, pages 1–8. IEEE, 2008. 2
+     2018. 1
+[24] Qingyong Hu, Bo Yang, Linhai Xie, Stefano Rosa, Yulan                 [37] Tsung-Yi Lin, Priya Goyal, Ross Girshick, Kaiming He, and
+     Guo, Zhihua Wang, Niki Trigoni, and Andrew Markham.                        Piotr Dollár. Focal loss for dense object detection. In Pro-
+     Randla-net: Efficient semantic segmentation of large-scale                 ceedings of the IEEE international conference on computer
+     point clouds. In Proceedings of the IEEE/CVF Conference                    vision, pages 2980–2988, 2017. 6
+     on Computer Vision and Pattern Recognition, pages 11108–              [38] Xingyu Liu, Rico Jonschkowski, Anelia Angelova, and Kurt
+     11117, 2020. 2, 6, 9, 10                                                   Konolige. Keypose: Multi-view 3d labeling and keypoint
+[25] Yinlin Hu, Pascal Fua, Wei Wang, and Mathieu Salzmann.                     estimation for transparent objects. In Proceedings of the
+     Single-stage 6d object pose estimation. In Proceedings of                  IEEE/CVF Conference on Computer Vision and Pattern
+     the IEEE/CVF Conference on Computer Vision and Pattern                     Recognition, pages 11602–11610, 2020. 2
+     Recognition, pages 2930–2939, 2020. 7, 11                             [39] Zhijian Liu, Haotian Tang, Yujun Lin, and Song Han. Point-
+[26] Yinlin Hu, Joachim Hugonot, Pascal Fua, and Mathieu Salz-                  voxel cnn for efficient 3d deep learning. In Advances in Neu-
+     mann. Segmentation-driven 6d object pose estimation. In                    ral Information Processing Systems, 2019. 11
+     Proceedings of the IEEE Conference on Computer Vision                 [40] David G Lowe et al. Object recognition from local scale-
+     and Pattern Recognition, pages 3385–3394, 2019. 7, 11                      invariant features. In iccv, volume 99, pages 1150–1157,
+[27] Daniel P Huttenlocher, Gregory A Klanderman, and                           1999. 5
+     William J Rucklidge. Comparing images using the haus-                 [41] Eric Marchand, Hideaki Uchiyama, and Fabien Spindler.
+     dorff distance. IEEE Transactions on pattern analysis and                  Pose estimation for augmented reality: a hands-on survey.
+     machine intelligence, 15(9):850–863, 1993. 2                               IEEE transactions on visualization and computer graphics,
+[28] Wadim Kehl, Fausto Milletari, Federico Tombari, Slobodan                   22(12):2633–2651, 2015. 1
+     Ilic, and Nassir Navab. Deep learning of local rgb-d patches          [42] Frank Michel, Alexander Kirillov, Eric Brachmann, Alexan-
+     for 3d object detection and 6d pose estimation. In European                der Krull, Stefan Gumhold, Bogdan Savchynskyy, and
+     Conference on Computer Vision, pages 205–220. Springer,                    Carsten Rother. Global hypothesis generation for 6d object
+     2016. 2                                                                    pose estimation. In Proceedings of the IEEE Conference on
+
+                                                                      13
+     Computer Vision and Pattern Recognition, pages 462–471,                     ference on Computer Vision and Pattern Recognition, pages
+     2017. 2                                                                     11454–11463, 2020. 2
+[43] Alejandro Newell, Kaiyu Yang, and Jia Deng. Stacked hour-              [56] Chen Song, Jiaru Song, and Qixing Huang. Hybridpose: 6d
+     glass networks for human pose estimation. In European con-                  object pose estimation under hybrid representations. In Pro-
+     ference on computer vision, pages 483–499. Springer, 2016.                  ceedings of the IEEE/CVF Conference on Computer Vision
+     2                                                                           and Pattern Recognition, pages 431–440, 2020. 7, 11
+[44] Markus Oberweger, Mahdi Rad, and Vincent Lepetit. Mak-                 [57] Shuran Song and Jianxiong Xiao. Sliding shapes for 3d ob-
+     ing deep heatmaps robust to partial occlusions for 3d object                ject detection in depth images. In European conference on
+     pose estimation. In Proceedings of the European Conference                  computer vision, pages 634–651. Springer, 2014. 2
+     on Computer Vision (ECCV), pages 119–134, 2018. 2, 7, 11               [58] Shuran Song and Jianxiong Xiao. Deep sliding shapes for
+[45] Keunhong Park, Arsalan Mousavian, Yu Xiang, and Dieter                      amodal 3d object detection in rgb-d images. In Proceed-
+     Fox. Latentfusion: End-to-end differentiable reconstruction                 ings of the IEEE Conference on Computer Vision and Pattern
+     and rendering for unseen object pose estimation. In Proceed-                Recognition, pages 808–816, 2016. 2
+     ings of the IEEE/CVF Conference on Computer Vision and                 [59] Hao Su, Charles R Qi, Yangyan Li, and Leonidas J Guibas.
+     Pattern Recognition, pages 10710–10719, 2020. 2                             Render for cnn: Viewpoint estimation in images using cnns
+[46] Kiru Park, Timothy Patten, and Markus Vincze. Pix2pose:                     trained with rendered 3d model views. In Proceedings of the
+     Pixel-wise coordinate regression of objects for 6d pose es-                 IEEE International Conference on Computer Vision, pages
+     timation. In Proceedings of the IEEE International Confer-                  2686–2694, 2015. 2
+     ence on Computer Vision, pages 7668–7677, 2019. 7, 11                  [60] Min Sun, Gary Bradski, Bing-Xin Xu, and Silvio Savarese.
+[47] Sida Peng, Yuan Liu, Qixing Huang, Xiaowei Zhou, and Hu-                    Depth-encoded hough voting for joint object detection and
+     jun Bao. Pvnet: Pixel-wise voting network for 6dof pose esti-               shape recovery. In European Conference on Computer Vi-
+     mation. In Proceedings of the IEEE Conference on Computer                   sion, pages 658–671. Springer, 2010. 2
+     Vision and Pattern Recognition, pages 4561–4570, 2019. 1,              [61] Martin Sundermeyer, Zoltan-Csaba Marton, Maximilian
+     2, 5, 7, 11                                                                 Durner, Manuel Brucker, and Rudolph Triebel. Implicit 3d
+[48] Charles R Qi, Or Litany, Kaiming He, and Leonidas J                         orientation learning for 6d object detection from rgb images.
+     Guibas. Deep hough voting for 3d object detection in point                  In Proceedings of the European Conference on Computer Vi-
+     clouds. In Proceedings of the IEEE International Conference                 sion (ECCV), pages 699–715, 2018. 2
+     on Computer Vision, pages 9277–9286, 2019. 2                           [62] Alykhan Tejani, Danhang Tang, Rigas Kouskouridas, and
+[49] Charles R Qi, Wei Liu, Chenxia Wu, Hao Su, and Leonidas J                   Tae-Kyun Kim. Latent-class hough forests for 3d object
+     Guibas. Frustum pointnets for 3d object detection from rgb-                 detection and pose estimation. In European Conference on
+     d data. In Proceedings of the IEEE Conference on Computer                   Computer Vision, pages 462–477. Springer, 2014. 2
+     Vision and Pattern Recognition, pages 918–927, 2018. 1, 2              [63] Jonathan Tremblay, Thang To, Balakumar Sundaralingam,
+[50] Charles R Qi, Hao Su, Kaichun Mo, and Leonidas J Guibas.                    Yu Xiang, Dieter Fox, and Stan Birchfield. Deep object pose
+     Pointnet: Deep learning on point sets for 3d classification                 estimation for semantic robotic grasping of household ob-
+     and segmentation. In Proceedings of the IEEE Conference on                  jects. arXiv preprint arXiv:1809.10790, 2018. 1
+     Computer Vision and Pattern Recognition, pages 652–660,                [64] Shubham Tulsiani and Jitendra Malik. Viewpoints and key-
+     2017. 2                                                                     points. In Proceedings of the IEEE Conference on Computer
+[51] Charles Ruizhongtai Qi, Li Yi, Hao Su, and Leonidas J                       Vision and Pattern Recognition, pages 1510–1519, 2015. 2
+     Guibas. Pointnet++: Deep hierarchical feature learning on              [65] Kentaro Wada, Edgar Sucar, Stephen James, Daniel Lenton,
+     point sets in a metric space. In Advances in neural informa-                and Andrew J Davison. Morefusion: Multi-object reasoning
+     tion processing systems, pages 5099–5108, 2017. 2, 4                        for 6d pose estimation from volumetric fusion. In Proceed-
+[52] Reyes Rios-Cabrera and Tinne Tuytelaars. Discriminatively                   ings of the IEEE/CVF Conference on Computer Vision and
+     trained templates for 3d object detection: A real time scal-                Pattern Recognition, pages 14540–14549, 2020. 2, 6
+     able approach. In Proceedings of the IEEE international                [66] Chen Wang, Danfei Xu, Yuke Zhu, Roberto Martı́n-Martı́n,
+     conference on computer vision, pages 2048–2055, 2013. 2                     Cewu Lu, Li Fei-Fei, and Silvio Savarese. Densefusion: 6d
+[53] Fred Rothganger, Svetlana Lazebnik, Cordelia Schmid, and                    object pose estimation by iterative dense fusion. In Proceed-
+     Jean Ponce. 3d object modeling and recognition using lo-                    ings of the IEEE Conference on Computer Vision and Pattern
+     cal affine-invariant image descriptors and multi-view spa-                  Recognition, pages 3343–3352, 2019. 1, 2, 5, 6, 7, 8, 11, 12
+     tial constraints. International Journal of Computer Vision,            [67] He Wang, Srinath Sridhar, Jingwei Huang, Julien Valentin,
+     66(3):231–259, 2006. 2                                                      Shuran Song, and Leonidas J Guibas. Normalized object co-
+[54] Ethan Rublee, Vincent Rabaud, Kurt Konolige, and Gary                       ordinate space for category-level 6d object pose and size esti-
+     Bradski. Orb: An efficient alternative to sift or surf. In 2011             mation. In Proceedings of the IEEE Conference on Computer
+     International conference on computer vision, pages 2564–                    Vision and Pattern Recognition, pages 2642–2651, 2019. 2
+     2571. Ieee, 2011. 2                                                    [68] Paul Wohlhart and Vincent Lepetit. Learning descriptors for
+[55] Jianzhun Shao, Yuhang Jiang, Gu Wang, Zhigang Li, and                       object recognition and 3d pose estimation. In Proceedings of
+     Xiangyang Ji. Pfrl: Pose-free reinforcement learning for                    the IEEE conference on computer vision and pattern recog-
+     6d pose estimation. In Proceedings of the IEEE/CVF Con-                     nition, pages 3109–3118, 2015. 2
+
+                                                                       14
+[69] Yu Xiang, Tanner Schmidt, Venkatraman Narayanan, and
+     Dieter Fox. Posecnn: A convolutional neural network for
+     6d object pose estimation in cluttered scenes. arXiv preprint
+     arXiv:1711.00199, 2017. 1, 2, 5, 6, 7, 11
+[70] Danfei Xu, Dragomir Anguelov, and Ashesh Jain. Pointfu-
+     sion: Deep sensor fusion for 3d bounding box estimation.
+     In Proceedings of the IEEE Conference on Computer Vision
+     and Pattern Recognition, pages 244–253, 2018. 1, 2, 6, 7, 11
+[71] Sergey Zakharov, Ivan Shugurov, and Slobodan Ilic. Dpod:
+     6d pose object detector and refiner. In Proceedings of the
+     IEEE International Conference on Computer Vision, pages
+     1941–1950, 2019. 1, 7, 11
+[72] Hengshuang Zhao, Jianping Shi, Xiaojuan Qi, Xiaogang
+     Wang, and Jiaya Jia. Pyramid scene parsing network. In
+     Proceedings of the IEEE conference on computer vision and
+     pattern recognition, pages 2881–2890, 2017. 6, 9, 10
+[73] Wanqing Zhao, Shaobo Zhang, Ziyu Guan, Wei Zhao, Jinye
+     Peng, and Jianping Fan. Learning deep network for detect-
+     ing 3d object keypoints and 6d poses. In Proceedings of
+     the IEEE/CVF Conference on Computer Vision and Pattern
+     Recognition, pages 14134–14142, 2020. 2
+[74] Guangliang Zhou, Yi Yan, Deming Wang, and Qijun Chen.
+     A novel depth and color feature fusion framework for 6d
+     object pose estimation. IEEE Transactions on Multimedia,
+     2020. 2
+[75] Yin Zhou and Oncel Tuzel. Voxelnet: End-to-end learning
+     for point cloud based 3d object detection. In Proceedings
+     of the IEEE Conference on Computer Vision and Pattern
+     Recognition, pages 4490–4499, 2018. 2
+
+                                                                     15
