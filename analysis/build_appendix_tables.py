@@ -235,7 +235,7 @@ def main():
         r"\end{tablenotes}",
         r"\end{table*}",
         r"",
-        r"\begin{table*}[t]",
+        r"\begin{table*}[p]",
         r"\centering",
         r"\caption{Execution log of all 20 Scopus Search API queries (Q1--Q9 and MA1--MA7) executed on 28~September~2026 (UTC). Complete Boolean query strings are archived in the accompanying repository.}",
         r"\label{tab:app_queries}",
